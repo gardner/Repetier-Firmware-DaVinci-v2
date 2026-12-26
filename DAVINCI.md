@@ -72,7 +72,7 @@ simulate failed writes and closes. The FAT16 read test uses the linked
 filesystem code.
 
 On 26 December 2026 (NZDT), two clean builds of this branch produced
-identical binaries. All 103 ARM tests passed.
+identical binaries. All 108 ARM tests passed.
 
 ## Settings and faults
 

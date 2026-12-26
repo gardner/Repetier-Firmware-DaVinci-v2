@@ -1546,9 +1546,9 @@ void Motion1Buffer::calculateMaxJoinSpeed(Motion1Buffer& next) {
     bool limited = false;
     bool isSpeedReduced = false;
     float yankFactor = 1.0f;
-    if (length < SMALL_SEGMENT_SIZE) {
+    if (length < SMALL_SEGMENT_SIZE && length > 0.0f) {
         isSpeedReduced = true;
-        yankFactor = (SMALL_SEGMENT_SIZE * SMALL_SEGMENT_SIZE) / length * length;
+        yankFactor = (SMALL_SEGMENT_SIZE * SMALL_SEGMENT_SIZE) / (length * length);
     }
     // Smallest of joining target feed rates is maximum limit
     if (next.feedrate < feedrate) {

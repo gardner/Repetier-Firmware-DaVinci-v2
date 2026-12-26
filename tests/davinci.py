@@ -1709,6 +1709,139 @@ class DaVinci(unittest.TestCase):
         self.assertAlmostEqual(self.read("HeatedBed1", 148, "f"), 50.0, places=5)
         self.assertEqual(self.snapshot()[0], 23)
 
+    def test_menu_values_scroll_on_16col_display(self):
+        seen = []
+
+        def capture(row, buf, _):
+            seen.append(bytes(self.cpu.mem_read(buf, 41)).split(b"\0")[0])
+
+        self.stub("_Z8printRowhPc", capture)
+        label = 0x20086100
+        action_ptr = 0x20086140
+        self.cpu.mem_write(label, b"Resolution  :\0")
+        self.write("_ZN3GUI5levelE", 0)
+        self.write("_ZN3GUI6topRowE", 0)
+        self.write("_ZN3GUI9cursorRowE", 0)
+        self.write("_ZN3GUI15textIsScrollingE", 0, fmt="B")
+        val_bits = struct.unpack("<I", struct.pack("<f", 2560.0))[0]
+        # menuFloatP signature: (GUIAction& action, PGM_P text, float val, int prec, cb, cData, tp)
+        # On Cortex-M3 soft-fp: r0=action_ptr, r1=label, r2=val_bits, r3=2, stack=[cb, cData, tp]
+        for _ in range(10):
+            self.write(action_ptr, 1, fmt="B")  # GUIAction::DRAW
+            self.call("_ZN3GUI9menuStartE9GUIAction", 1)
+            cpu = self.cpu
+            sp = 0x20087FE0
+            cpu.mem_write(sp, struct.pack("<III", 0, 0, 3))
+            cpu.reg_write(UC_ARM_REG_SP, sp)
+            cpu.reg_write(UC_ARM_REG_LR, RETURN | 1)
+            cpu.reg_write(UC_ARM_REG_R0, action_ptr)
+            cpu.reg_write(UC_ARM_REG_R1, label)
+            cpu.reg_write(UC_ARM_REG_R2, val_bits)
+            cpu.reg_write(UC_ARM_REG_R3, 2)
+            cpu.emu_start(
+                self.addr(
+                    "_ZN3GUI10menuFloatPER9GUIActionPKcfiPFvS0_PvES4_11GUIPageType"
+                )
+                | 1,
+                RETURN,
+                count=200000,
+            )
+        self.assertTrue(self.read("_ZN3GUI15textIsScrollingE", fmt="B"))
+        self.assertTrue(any(b"2560.00" in s[:16] for s in seen), seen)
+
+    def test_scroll_selected_text_has_no_oob_read(self):
+        from unicorn import UC_HOOK_MEM_READ
+
+        buf_addr = self.addr("_ZN3GUI3bufE")
+        buf_pos_addr = self.addr("_ZN3GUI6bufPosE")
+        oob_reads = []
+        self.cpu.hook_add(
+            UC_HOOK_MEM_READ,
+            lambda cpu, access, address, size, value, data: (
+                oob_reads.append(address)
+                if not (buf_pos_addr <= address < buf_pos_addr + 4)
+                else None
+            ),
+            begin=buf_addr + 41,
+            end=buf_addr + 82,
+        )
+        self.stub("_Z8printRowhPc")
+        self.cpu.mem_write(buf_addr, b">" + b"A" * 39 + b"\0")
+        self.write("_ZN3GUI6bufPosE", 40, fmt="b")
+        self.write("_ZN3GUI15textIsScrollingE", 1, fmt="B")
+        row_ptr = 0x20086100
+        for _ in range(8):
+            self.write(row_ptr, 0)
+            self.call("_ZL18scrollSelectedTextPi", row_ptr)
+        self.assertEqual(oob_reads, [])
+
+    def test_start_screen_row2_fits_16_columns_when_motors_off(self):
+        rows = {}
+
+        def capture(row, buf, _):
+            rows[row] = bytes(self.cpu.mem_read(buf, 32)).split(b"\0")[0]
+
+        self.stub("_Z8printRowhPc", capture)
+        self.write("_ZN7Printer5flag0E", 1, fmt="B")  # all steppers disabled
+        self.call("_Z11startScreen9GUIActionPv", 1, 0)
+        row2 = rows[2].rstrip()
+        self.assertLessEqual(len(row2), 16, row2)
+        self.assertIn(b"100%", row2, row2)
+
+    def test_init_variant_and_analog_start_safe_gpio(self):
+        pio_writes = {}
+
+        def record(cpu, access, address, size, value, data):
+            pio_writes[address] = pio_writes.get(address, 0) | value
+
+        self.cpu.hook_add(
+            UC_HOOK_MEM_WRITE, record, begin=0x400E0E00, end=0x400E1600
+        )
+        self.call("initVariant")
+        # PIOA (0x400E0E00): PA12|PA13 heaters LOW, PA0 Y-enable HIGH
+        self.assertEqual(pio_writes.get(0x400E0E00, 0) & ((1 << 12) | (1 << 13) | 1), (1 << 12) | (1 << 13) | 1)
+        self.assertEqual(pio_writes.get(0x400E0E34, 0) & ((1 << 12) | (1 << 13)), (1 << 12) | (1 << 13))
+        self.assertTrue(pio_writes.get(0x400E0E30, 0) & 1)
+        # PIOB (0x400E1000): PB15 beeper LOW, PB5|PB8 Z/E enables HIGH, PB20|PB21 AD13/AD14 input + PUDR
+        self.assertTrue(pio_writes.get(0x400E1034, 0) & (1 << 15))
+        self.assertEqual(pio_writes.get(0x400E1030, 0) & ((1 << 5) | (1 << 8)), (1 << 5) | (1 << 8))
+        self.assertEqual(pio_writes.get(0x400E1014, 0) & ((1 << 20) | (1 << 21)), (1 << 20) | (1 << 21))
+        self.assertEqual(pio_writes.get(0x400E1060, 0) & ((1 << 20) | (1 << 21)), (1 << 20) | (1 << 21))
+        # PIOD (0x400E1400): PD4|PD5 X dir/step LOW, PD6 X-enable HIGH
+        self.assertEqual(pio_writes.get(0x400E1434, 0) & ((1 << 4) | (1 << 5)), (1 << 4) | (1 << 5))
+        self.assertTrue(pio_writes.get(0x400E1430, 0) & (1 << 6))
+
+        # HAL::analogStart() must independently configure PB20|PB21 as pull-up-free inputs.
+        pio_writes.clear()
+        self.call("_ZN3HAL11analogStartEv")
+        self.assertEqual(pio_writes.get(0x400E1014, 0) & ((1 << 20) | (1 << 21)), (1 << 20) | (1 << 21))
+        self.assertEqual(pio_writes.get(0x400E1060, 0) & ((1 << 20) | (1 << 21)), (1 << 20) | (1 << 21))
+
+    def test_small_segment_yank_reduces_join_speed(self):
+        a, b = 0x20086100, 0x20086200
+        self.cpu.mem_write(a, b"\0" * 128)
+        self.cpu.mem_write(b, b"\0" * 128)
+        # Move A: +X, 0.2 mm (< SMALL_SEGMENT_SIZE 0.4), feedrate 100 mm/s
+        self.write(a, 1, 16)
+        self.write(a, 100.0, 40, "f")
+        self.write(a, 100.0, 72, "f")
+        self.write(a, 0.2, 104, "f")
+        # Move B: +Y, 10.0 mm, feedrate 100 mm/s
+        self.write(b, 2, 16)
+        self.write(b, 100.0, 44, "f")
+        self.write(b, 100.0, 72, "f")
+        self.write(b, 10.0, 104, "f")
+        self.call("_ZN13Motion1Buffer21calculateMaxJoinSpeedERS_", a, b)
+        join_speed = self.read(a, 92, "f")
+        # With length = 0.2 < 0.4, yankFactor = (0.4/0.2)^2 = 4 -> join speed must be reduced (< 10 mm/s).
+        self.assertAlmostEqual(join_speed, 2.5, places=3)
+
+        # Zero-length segment must not produce NaN or Inf.
+        self.write(a, 0.0, 104, "f")
+        self.call("_ZN13Motion1Buffer21calculateMaxJoinSpeedERS_", a, b)
+        zero_join = self.read(a, 92, "f")
+        self.assertTrue(0.0 <= zero_join <= 100.0, zero_join)
+
 
 class Card:
     """Reply to SdFat initialization and reads of a FAT16 volume."""
