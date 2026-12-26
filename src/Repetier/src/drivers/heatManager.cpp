@@ -144,6 +144,53 @@ HeatManager::HeatManager(char htType, fast8_t _index, IOTemperature* i, PWMHandl
     lastUpdate = 0;
 }
 
+void HeatManager::setTargetTemperature(float temp) {
+#ifdef DAVINCI_10
+    // Also cover LCD and internal requests, which bypass the G-code filter.
+    if (Printer::failedMode || GCode::hasFatalError()) {
+        temp = getOffTemperature();
+    } else if (!isfinite(temp) || temp > maxTemperature ||
+               (temp > getOffTemperature() && (error != HeaterError::NO_ERROR || sensorFault()))) {
+        output->set(0);
+        Com::printErrorFLN(PSTR("Invalid heater target or sensor"));
+        temp = getOffTemperature();
+    } else if (temp > getOffTemperature()) {
+        // The cached temperature is initially zero. A first sample of room
+        // temperature would otherwise count as a successful temperature rise.
+        setCurrentTemperature(input->get());
+        if (decoupleMode == DecoupleMode::FAST_RISING &&
+            temp > currentTemperature + 0.5f * decoupleVariance) {
+            // Repeated setpoints during warmup must not restart the timeout.
+            targetTemperature = temp;
+            return;
+        }
+    }
+#else
+    if (temp > maxTemperature) {
+        Com::printWarningF(PSTR("Selected temp. was higher then max. temperaure. Max. Temp:"));
+        Com::print(maxTemperature);
+        Com::println();
+        return;
+    }
+#endif
+    if (temp <= getOffTemperature()) {
+        output->set(0);
+        decoupleMode = DecoupleMode::NO_HEATING;
+    } else if (fabs(temp - currentTemperature) < 0.5 * decoupleVariance) {
+        decoupleMode = DecoupleMode::HOLDING;
+        lastDecoupleTest = HAL::timeInMilliseconds();
+    } else if (temp < currentTemperature) {
+        decoupleMode = DecoupleMode::COOLING;
+        lastDecoupleTest = HAL::timeInMilliseconds();
+        startTemperature = lastDecoupleTemp = currentTemperature;
+    } else {
+        decoupleMode = DecoupleMode::FAST_RISING;
+        lastDecoupleTest = HAL::timeInMilliseconds();
+        startTemperature = lastDecoupleTemp = currentTemperature;
+    }
+    targetTemperature = temp;
+}
+
 void HeatManager::init() {
     eepromPos = EEPROM::reserve(EEPROM_SIGNATURE_HEAT_MANAGER, 1, eepromSizeLocal() + 25);
 }
@@ -394,8 +441,11 @@ void HeatManager::showBaseConfigMenu(GUIAction action) {
 #ifndef PREVENT_CHANGE_MAX_PWM
     GUI::menuLongP(action, PSTR("Max. PWM:"), maxPWM, menuHMMaxPWM, this, GUIPageType::FIXED_CONTENT);
 #endif
+#ifndef DAVINCI_10
+    // The generic controls allow turning off heater fault detection.
     GUI::menuFloatP(action, PSTR("Decouple var.:"), decoupleVariance, 0, menuHMDecoupleVariance, this, GUIPageType::FIXED_CONTENT);
     GUI::menuLongP(action, PSTR("Decouple per.:"), decouplePeriod, menuHMDecouplePeriod, this, GUIPageType::FIXED_CONTENT);
+#endif
     GUI::menuFloatP(action, PSTR("Hyster. temp.:"), hysteresisTemperature, 1, menuHMSetHysteresisTemperature, this, GUIPageType::FIXED_CONTENT);
     GUI::menuLongP(action, PSTR("Hyster. time:"), hysteresisTime, menuHMSetHysteresisTime, this, GUIPageType::FIXED_CONTENT);
     GUI::menuLongP(action, PSTR("Max. wait:"), maxWait, menuHMMaxWait, this, GUIPageType::FIXED_CONTENT);

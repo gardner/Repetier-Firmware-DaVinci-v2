@@ -40,11 +40,16 @@ public:
     static bool validGCodeExtension(const char* filename);
 
     inline void setIndex(uint32_t newpos) {
-        if (state < SDState::SD_MOUNTED || !selectedFile.isOpen()) {
+        if ((state != SDState::SD_MOUNTED && state != SDState::SD_PRINTING) || !selectedFile.isOpen())
+            return;
+        if (newpos >= selectedFileSize || !selectedFile.seekSet(newpos)) {
+            if (state == SDState::SD_PRINTING)
+                abortPrint();
+            else
+                selectedFile.close();
             return;
         }
         selectedFilePos = newpos;
-        selectedFile.seekSet(selectedFilePos);
     }
     void printStatus(const bool getFilename = false);
 #if JSON_OUTPUT

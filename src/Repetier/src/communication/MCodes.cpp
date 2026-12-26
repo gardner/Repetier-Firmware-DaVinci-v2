@@ -373,6 +373,12 @@ void __attribute__((weak)) MCode_42(GCode* com) {
     // return;
     if (com->hasP()) {
         int pin_number = com->P;
+#ifdef DAVINCI_10
+        // No spare user GPIO on the stock controller. In particular the Due
+        // composite USB/CAN entries are not individual digital outputs.
+        Com::printErrorFLN(PSTR("No free pins on da Vinci 1.0"));
+        return;
+#endif
         for (uint8_t i = 0; i < (uint8_t)sizeof(sensitive_pins); i++) {
             if (pgm_read_byte(&sensitive_pins[i]) == pin_number) {
                 pin_number = -1;

@@ -19,10 +19,10 @@ bool between(float value, float low, float high) {
     return value >= low && value <= high; // also rejects NaN and infinities
 }
 
-bool validHeater(const char* data, const HeatManager& heater) {
+bool validHeater(const char* data, const HeatManager& heater, uint32_t maxPeriod) {
     const char* h = data + heater.settingsOffset();
     uint32_t period = field<uint32_t>(h, 5);
-    if (period < 1000 || period > 300000 || !between(field<float>(h, 9), 1, 30))
+    if (period < 1000 || period > maxPeriod || !between(field<float>(h, 9), 1, 30))
         return false;
     // Three PID coefficients followed by the integrator limits.
     for (unsigned offset = 25; offset <= 33; offset += 4) {
@@ -47,6 +47,12 @@ bool HAL::validEEPROM(const char* data) {
     }
     if (sum != bytes[EPR_INTEGRITY_BYTE] || field<int32_t>(data, EPR_BAUDRATE) != BAUDRATE)
         return false;
+    return validCalibration(data);
+}
+
+bool HAL::validCalibration(const char* data) {
+    const float minimum[] = {X_MIN_POS, Y_MIN_POS, Z_MIN_POS};
+    const float maximum[] = {X_MIN_POS + X_MAX_LENGTH, Y_MIN_POS + Y_MAX_LENGTH, Z_MIN_POS + Z_MAX_LENGTH};
     for (int i = 0; i < 3; ++i) {
         const char* axis = data + Motion1::eprStart + i * EPR_M1_AXIS_STRIDE;
         const float steps = i == Z_AXIS ? ZAXIS_STEPS_PER_MM : XAXIS_STEPS_PER_MM;
@@ -56,13 +62,16 @@ bool HAL::validEEPROM(const char* data) {
             !between(field<float>(axis, EPR_M1_HOMING_FEEDRATE), 0.1f, speed) ||
             !between(field<float>(axis, EPR_M1_MAX_ACCELERATION), 1, 2000) ||
             !between(field<float>(axis, EPR_M1_MAX_TRAVEL_ACCELERATION), 1, 2000) ||
-            !between(field<float>(axis, EPR_M1_MIN_POS), -40, 0) ||
-            !between(field<float>(axis, EPR_M1_MAX_POS), 1, 205))
+            !between(field<float>(axis, EPR_M1_MOVE_FEEDRATE), 0.1f, speed) ||
+            !between(field<float>(axis, EPR_M1_MAX_YANK), 0, speed) ||
+            !between(field<float>(axis, EPR_M1_MIN_POS), minimum[i], 0) ||
+            !between(field<float>(axis, EPR_M1_MAX_POS), 1, maximum[i]))
             return false;
     }
     unsigned extruder = ToolExtruder1.getEepromStart() + ToolExtruder1.Tool::eepromSize();
     return between(field<float>(data, extruder), 1, 1000) &&
-           validHeater(data, HeaterExtruder1) && validHeater(data, HeatedBed1);
+           validHeater(data, HeaterExtruder1, DAVINCI_HOTEND_TIMEOUT_MS) &&
+           validHeater(data, HeatedBed1, DAVINCI_BED_TIMEOUT_MS);
 }
 
 void HAL::detachEEPROM() {

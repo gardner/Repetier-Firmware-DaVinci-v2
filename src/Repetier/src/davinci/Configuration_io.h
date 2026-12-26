@@ -42,6 +42,12 @@ BEEPER_SOURCE_IO(MainBeeper, IOBeeperMain)
 #include "thermistors.h"
 IO_ANALOG_INPUT(IOAnalogExt1, TEMP_0_PIN, 5)
 IO_ANALOG_INPUT(IOAnalogBed1, TEMP_1_PIN, 5)
+#if IO_TARGET == IO_TARGET_INIT
+// The generic 2048 placeholder looks like a valid cold thermistor. Inhibit
+// heat until the PWM interrupt completes its first averaged conversion.
+IOAnalogExt1.value = 0;
+IOAnalogBed1.value = 0;
+#endif
 IO_TEMP_TABLE_NTC(ExtTable, DAVINCI_HOTEND)
 IO_TEMP_TABLE_NTC(BedTable, DAVINCI_BED)
 IO_TEMPERATURE_TABLE(TempExt1, IOAnalogExt1, ExtTable)
@@ -53,9 +59,9 @@ IO_PWM_SOFTWARE(PWMExtruder1, IOHotend, 1)
 IO_PWM_SOFTWARE(PWMBed1, IOBed, 1)
 IO_PWM_SOFTWARE(CoolerFan, IOCooler, 0)
 HEAT_MANAGER_PID(HeatedBed1, 'B', 0, TempBed1, PWMBed1, 130, 255, 100, 10,
-                 300000, 196.0, 33.02, 290, 80, 255, false)
+                 DAVINCI_BED_TIMEOUT_MS, 196.0, 33.02, 290, 80, 255, false)
 HEAT_MANAGER_PID(HeaterExtruder1, 'E', 0, TempExt1, PWMExtruder1, 270, 255,
-                 100, 20, 20000, 3.0, 2.0, 40, 40, 230, false)
-COOLER_MANAGER_SENSOR(ExtruderCooler, TempExt1, CoolerFan, 50, 51, 255, 255)
+                 100, 20, DAVINCI_HOTEND_TIMEOUT_MS, 3.0, 2.0, 40, 40, 230, false)
+COOLER_MANAGER_HEATER(ExtruderCooler, HeaterExtruder1, CoolerFan, 50, 51, 255, 255)
 TOOL_EXTRUDER(ToolExtruder1, 0, 0, 0, HeaterExtruder1, E1Motor, 1.75, 99, 20,
               50, 5000, 177, "", "", nullptr)

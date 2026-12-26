@@ -14,7 +14,14 @@ from collections import Counter, deque
 from pathlib import Path
 
 from elftools.elf.elffile import ELFFile
-from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_MODE_MCLASS, UC_HOOK_CODE, UC_HOOK_MEM_WRITE
+from unicorn import (
+    Uc,
+    UC_ARCH_ARM,
+    UC_MODE_THUMB,
+    UC_MODE_MCLASS,
+    UC_HOOK_CODE,
+    UC_HOOK_MEM_WRITE,
+)
 from unicorn.arm_const import (
     UC_ARM_REG_LR,
     UC_ARM_REG_PC,
@@ -45,7 +52,8 @@ class DaVinci(unittest.TestCase):
                 if segment["p_type"] == "PT_LOAD":
                     cpu.mem_write(segment["p_vaddr"], segment.data())
             self.symbol = {
-                s.name: s["st_value"] for s in elf.get_section_by_name(".symtab").iter_symbols()
+                s.name: s["st_value"]
+                for s in elf.get_section_by_name(".symtab").iter_symbols()
             }
 
         self.now = 1000
@@ -56,12 +64,19 @@ class DaVinci(unittest.TestCase):
             if name.startswith("_ZN3Com") and "print" in name:
                 self.stub(name)
         for name in (
-            "__aeabi_atexit", "delay", "TimeTick_Configure", "trng_enable",
-            "trng_read_output_data", "usb_task_init", "_ZN3HAL10setupTimerEv",
+            "__aeabi_atexit",
+            "delay",
+            "TimeTick_Configure",
+            "trng_enable",
+            "trng_read_output_data",
+            "usb_task_init",
+            "_ZN3HAL10setupTimerEv",
             "_ZN9UARTClass20setInterruptPriorityEm",
-            "_ZN17RepetierSerialUSB5beginEl", "_ZN3HAL17delayMillisecondsEj",
+            "_ZN17RepetierSerialUSB5beginEl",
+            "_ZN3HAL17delayMillisecondsEj",
             "_ZN7Printer16playDefaultSoundE13DefaultSounds",
-            "_ZN8Commands15checkFreeMemoryEv", "_ZN8Commands18writeLowestFreeRAMEv",
+            "_ZN8Commands15checkFreeMemoryEv",
+            "_ZN8Commands18writeLowestFreeRAMEv",
             "_ZN6SDCard13printCardInfoEb",
         ):
             if name in self.symbol:
@@ -73,7 +88,9 @@ class DaVinci(unittest.TestCase):
         self.cpu.hook_add(UC_HOOK_MEM_WRITE, self.card.write, begin=SET, end=CLEAR)
         self.write(INPUT, (1 << 25) | (7 << 26))  # empty slot and released keys
         self.write(0x400E123C, (1 << 29) | (1 << 30) | (1 << 19))
-        for pos in range(self.symbol["__init_array_start"], self.symbol["__init_array_end"], 4):
+        for pos in range(
+            self.symbol["__init_array_start"], self.symbol["__init_array_end"], 4
+        ):
             self.call(self.read(pos))
         self.call("_ZN7Printer5setupEv")
 
@@ -84,6 +101,7 @@ class DaVinci(unittest.TestCase):
                 if result is not None:
                     cpu.reg_write(UC_ARM_REG_R0, int(result))
             cpu.reg_write(UC_ARM_REG_PC, cpu.reg_read(UC_ARM_REG_LR))
+
         address = self.symbol[name] & ~1
         self.cpu.hook_add(UC_HOOK_CODE, handle, begin=address, end=address)
 
@@ -93,10 +111,13 @@ class DaVinci(unittest.TestCase):
         return self.symbol[name] if isinstance(name, str) else name
 
     def read(self, name, offset=0, fmt="I"):
-        return struct.unpack("<"+fmt, self.cpu.mem_read(self.addr(name)+offset, struct.calcsize("<"+fmt)))[0]
+        return struct.unpack(
+            "<" + fmt,
+            self.cpu.mem_read(self.addr(name) + offset, struct.calcsize("<" + fmt)),
+        )[0]
 
     def write(self, name, value, offset=0, fmt="I"):
-        self.cpu.mem_write(self.addr(name)+offset, struct.pack("<"+fmt, value))
+        self.cpu.mem_write(self.addr(name) + offset, struct.pack("<" + fmt, value))
 
     def call(self, name, *args):
         cpu = self.cpu
@@ -105,26 +126,40 @@ class DaVinci(unittest.TestCase):
         for reg, val in zip(self.regs, (*args, 0, 0, 0, 0)):
             cpu.reg_write(reg, self.addr(val))
         try:
-            cpu.emu_start(self.addr(name) | 1, RETURN, count=0 if "timerEv" in str(name) else 8000000)
+            cpu.emu_start(self.addr(name) | 1, RETURN, count=8000000)
         except Exception as e:
-            self.fail(f"{name} at {cpu.reg_read(UC_ARM_REG_PC):#x}, LR {cpu.reg_read(UC_ARM_REG_LR):#x}: {e}")
-        self.assertEqual(cpu.reg_read(UC_ARM_REG_PC), RETURN, f"{name} stopped at {cpu.reg_read(UC_ARM_REG_PC):#x}")
+            self.fail(
+                f"{name} at {cpu.reg_read(UC_ARM_REG_PC):#x}, LR {cpu.reg_read(UC_ARM_REG_LR):#x}: {e}"
+            )
+        self.assertEqual(
+            cpu.reg_read(UC_ARM_REG_PC),
+            RETURN,
+            f"{name} stopped at {cpu.reg_read(UC_ARM_REG_PC):#x}",
+        )
         return cpu.reg_read(UC_ARM_REG_R0)
 
     def test_boot(self):
-        self.assertEqual([self.read("_ZN7Motion110resolutionE", 4*i, "f") for i in range(4)], [80,80,2560,99])
+        self.assertEqual(
+            [self.read("_ZN7Motion110resolutionE", 4 * i, "f") for i in range(4)],
+            [80, 80, 2560, 99],
+        )
         self.assertEqual(self.read("g_APinDescription", 93 * 28 + 4), 1 << 4)
         self.assertEqual(self.read(MENU_MODE, fmt="H") & MOUNTED, 0)
         self.assertFalse(self.card.reads)
 
     def heat(self, bed=False, adc=None):
         heater, analog, pwm, target, cold = (
-            ("HeatedBed1", "IOAnalogBed1", "PWMBed1", 90, 3613) if bed else
-            ("HeaterExtruder1", "IOAnalogExt1", "PWMExtruder1", 200, 2673)
+            ("HeatedBed1", "IOAnalogBed1", "PWMBed1", 90, 3613)
+            if bed
+            else ("HeaterExtruder1", "IOAnalogExt1", "PWMExtruder1", 200, 2673)
         )
         self.write(analog, cold, 20)
         self.now += 100
-        self.call("_ZN11HeatManager20setTargetTemperatureEf", heater, struct.unpack("<I",struct.pack("<f",target))[0])
+        self.call(
+            "_ZN11HeatManager20setTargetTemperatureEf",
+            heater,
+            struct.unpack("<I", struct.pack("<f", target))[0],
+        )
         self.call("_ZN11HeatManager6updateEv", heater)
         self.assertEqual(self.read(pwm, 4, "B"), 255)
         if adc is not None:
@@ -142,7 +177,9 @@ class DaVinci(unittest.TestCase):
     def mount(self):
         self.write(INPUT, 7 << 26)
         self.call("_ZN6SDCard5mountEb", "sd", 1)
-        self.assertEqual(self.read(MENU_MODE, fmt="H") & MOUNTED, MOUNTED, self.card.reads)
+        self.assertEqual(
+            self.read(MENU_MODE, fmt="H") & MOUNTED, MOUNTED, self.card.reads
+        )
 
     def test_mount(self):
         self.mount()
@@ -150,12 +187,21 @@ class DaVinci(unittest.TestCase):
 
     def test_motor_pulses_and_directions(self):
         pins = Counter()
+
         def record(cpu, access, address, size, value, data):
             pins[address, value] += 1
 
         self.cpu.mem_unmap(0x400E1000, 4096)
-        self.cpu.mmio_map(0x400E1000, 4096, lambda *_: 0, None,
-                          lambda cpu, off, size, value, _: record(cpu, 0, 0x400E1000 + off, size, value, None), None)
+        self.cpu.mmio_map(
+            0x400E1000,
+            4096,
+            lambda *_: 0,
+            None,
+            lambda cpu, off, size, value, _: record(
+                cpu, 0, 0x400E1000 + off, size, value, None
+            ),
+            None,
+        )
         pulses = [(0x400E1430, 1 << 5), (0x400E1430, 1 << 9), (0x400E1030, 1 << 4)]
         directions = [(0x400E1434, 1 << 4), (0x400E1430, 1 << 8), (0x400E1034, 1 << 3)]
         self.write("_ZN7Motion19axesHomedE", 7)
@@ -163,8 +209,12 @@ class DaVinci(unittest.TestCase):
         for axis, steps in enumerate([80, 80, 2560]):
             with self.subTest(axis=axis):
                 pins.clear()
-                self.cpu.mem_write(coords, struct.pack("<4f", *(int(i == axis) for i in range(4))))
-                self.call("_ZN7Motion122moveRelativeByOfficialEPffb", coords, 0x41a00000, 0)
+                self.cpu.mem_write(
+                    coords, struct.pack("<4f", *(int(i == axis) for i in range(4)))
+                )
+                self.call(
+                    "_ZN7Motion122moveRelativeByOfficialEPffb", coords, 0x41A00000, 0
+                )
                 # 80 kHz stepping and 2 kHz segment preparation.
                 for _ in range(1500):
                     self.call("_ZN7Motion25timerEv")
@@ -174,14 +224,21 @@ class DaVinci(unittest.TestCase):
                         break
                 else:
                     self.fail("Motion queue did not drain")
-                self.assertEqual([pins[p] for p in pulses], [steps if i == axis else 0 for i in range(3)])
+                self.assertEqual(
+                    [pins[p] for p in pulses],
+                    [steps if i == axis else 0 for i in range(3)],
+                )
                 self.assertGreater(pins[directions[axis]], 0)
 
     def test_buttons(self):
         # PA27 OK, PA26 back, PC29 next, PC19 previous, PC30 right.
-        for port, bit, action in [(INPUT, 27, 4), (INPUT, 26, 6),
-                                  (0x400E123C, 29, 2), (0x400E123C, 19, 3),
-                                  (0x400E123C, 30, 4)]:
+        for port, bit, action in [
+            (INPUT, 27, 4),
+            (INPUT, 26, 6),
+            (0x400E123C, 29, 2),
+            (0x400E123C, 19, 3),
+            (0x400E123C, 30, 4),
+        ]:
             with self.subTest(bit=bit):
                 self.now += 300
                 self.write("_ZN3GUI10nextActionE", 0)
@@ -194,8 +251,10 @@ class DaVinci(unittest.TestCase):
 
     def test_long_warning(self):
         rows = {}
+
         def capture(row, buf, _):
             rows[row] = bytes(self.cpu.mem_read(buf, 20)).split(b"\0")[0]
+
         self.stub("_Z8printRowhPc", capture)
         ptr = 0x20086100
         self.cpu.mem_write(ptr, b"Sensor disconnected at hotend\0")
@@ -216,13 +275,16 @@ class DaVinci(unittest.TestCase):
 
     def test_disabled_autotune_with_broken_sensor(self):
         self.write("IOAnalogExt1", 4095, 20)
-        self.write("_ZN7Printer16breakLongCommandE", 1, fmt="B")
         writes = []
+
         def observe(cpu, access, address, size, value, data):
             writes.append(value)
+
         output = self.addr("PWMExtruder1") + 4
         self.cpu.hook_add(UC_HOOK_MEM_WRITE, observe, begin=output, end=output)
-        self.call("_ZN14HeatManagerPID13autocalibrateEP5GCode", "HeaterExtruder1", 0x20086100)
+        self.call(
+            "_ZN14HeatManagerPID13autocalibrateEP5GCode", "HeaterExtruder1", 0x20086100
+        )
         self.assertFalse(any(writes), writes)
 
     def job(self):
@@ -274,9 +336,13 @@ class DaVinci(unittest.TestCase):
 
     def test_normal_eof(self):
         self.job()
-        data = bytes(self.call("_ZN17SDCardGCodeSource8readByteEv", "sdSource") for _ in range(5))
+        data = bytes(
+            self.call("_ZN17SDCardGCodeSource8readByteEv", "sdSource") for _ in range(5)
+        )
         self.assertEqual(data, b"M105\n")
-        self.assertFalse(self.call("_ZN17SDCardGCodeSource13dataAvailableEv", "sdSource"))
+        self.assertFalse(
+            self.call("_ZN17SDCardGCodeSource13dataAvailableEv", "sdSource")
+        )
         self.assertEqual(self.read(MENU_MODE, fmt="H"), MOUNTED)
         self.assertFalse(self.read("_ZN7Printer10failedModeE", fmt="B"))
 
@@ -324,7 +390,6 @@ class DaVinci(unittest.TestCase):
         self.assertGreaterEqual(fast, 11, (slow, fast))
         self.assertLess(fast, slow)
 
-
     def snapshot(self):
         return self.cpu.mem_read(self.addr("_ZN3HAL13virtualEepromE"), 4096)
 
@@ -371,8 +436,20 @@ class DaVinci(unittest.TestCase):
         self.settings_io()
         corrupted = valid.copy()
         corrupted[3] ^= 1
-        for data in (b"", valid[:140], valid + b"x", corrupted, self.record(0),
-                     self.record(float("inf")), self.record(float("nan"))):
+        # A bed-sized timeout on the hotend would delay loss-of-heat detection.
+        late_fault = valid.copy()
+        offset = late_fault.index(struct.pack("<If", 20000, 20.0))
+        struct.pack_into("<I", late_fault, offset, 300000)
+        for data in (
+            b"",
+            valid[:140],
+            valid + b"x",
+            corrupted,
+            self.checksum(late_fault),
+            self.record(0),
+            self.record(float("inf")),
+            self.record(float("nan")),
+        ):
             with self.subTest(length=len(data)):
                 self.data = data
                 self.call("_ZN3HAL12importEEPROMEv")
@@ -420,17 +497,16 @@ class DaVinci(unittest.TestCase):
         self.call("_ZN3HAL10syncEEPROMEv")
         self.assertEqual(len(self.writes), 1)
 
-
     def test_read_calibration_via_fat16(self):
         data = self.record()
         fat = bytearray(512)
-        struct.pack_into("<10H", fat, 0, 0xfff8, 0xffff, *range(3, 10), 0xffff)
+        struct.pack_into("<10H", fat, 0, 0xFFF8, 0xFFFF, *range(3, 10), 0xFFFF)
         self.card.sectors[2] = self.card.sectors[66] = fat
         root = self.card.sectors[130] = bytearray(512)
         root[:11] = b"DAVINCI2BIN"
         struct.pack_into("<HI", root, 26, 2, len(data))
         for i in range(8):
-            self.card.sectors[162 + i] = data[i*512:i*512+512]
+            self.card.sectors[162 + i] = data[i * 512 : i * 512 + 512]
         self.mount()
         self.assertNotIn(130, self.card.reads)
         self.call("_ZN3HAL12importEEPROMEv")
@@ -448,7 +524,11 @@ class DaVinci(unittest.TestCase):
         self.assertFalse(self.call("_ZN3HAL10saveEEPROMEv"))
 
     def test_endstops_independent_active_high(self):
-        for addr, bit, axis in [(0x400E143C, 7, "X"), (INPUT, 1, "Y"), (0x400E103C, 9, "Z")]:
+        for addr, bit, axis in [
+            (0x400E143C, 7, "X"),
+            (INPUT, 1, "Y"),
+            (0x400E103C, 9, "Z"),
+        ]:
             self.write(addr, 1 << bit)
             self.call("_Z14updateEndstopsv")
             for other in "XYZ":
@@ -470,6 +550,141 @@ class DaVinci(unittest.TestCase):
         for name, expected in (("HeaterExtruder1", 30), ("HeatedBed1", 20)):
             self.call("_ZN11HeatManager6updateEv", name)
             self.assertEqual(self.read(name, 12, "f"), expected)
+
+    def test_adc_uses_only_bed_and_hotend_channels(self):
+        self.assertEqual(self.read(0x400C0010), 0x6000)
+        self.assertEqual(self.read(0x400C0014), 0x9FFF)
+
+    def test_repeated_targets_do_not_defer_heat_fault(self):
+        self.heat()
+        self.now += 15000
+        self.call(
+            "_ZN11HeatManager20setTargetTemperatureEf", "HeaterExtruder1", 0x43480000
+        )
+        self.now += 5100
+        self.call("_ZN11HeatManager6updateEv", "HeaterExtruder1")
+        self.assertEqual(self.read("PWMExtruder1", 4), 0)
+        self.assertTrue(self.read("_ZN7Printer10failedModeE", fmt="B"))
+
+    def test_bed_no_rise_stops_heating(self):
+        self.heat(bed=True)
+        self.now += 300100
+        self.call("_ZN11HeatManager6updateEv", "HeatedBed1")
+        self.assertEqual(self.read("PWMBed1", 4), 0)
+        self.assertTrue(self.read("_ZN7Printer10failedModeE", fmt="B"))
+
+    def test_hotend_no_rise_stops_heating(self):
+        self.heat()
+        self.now += 20100
+        self.call("_ZN11HeatManager6updateEv", "HeaterExtruder1")
+        self.assertEqual(self.read("PWMExtruder1", 4), 0)
+        self.assertTrue(self.read("_ZN7Printer10failedModeE", fmt="B"))
+
+    def test_no_heater_restart_while_failed(self):
+        self.write("IOAnalogExt1", 2673, 20)
+        self.write("_ZN7Printer10failedModeE", 1, fmt="B")
+        self.call(
+            "_ZN11HeatManager20setTargetTemperatureEf", "HeaterExtruder1", 0x43480000
+        )
+        self.now += 100
+        self.call("_ZN11HeatManager6updateEv", "HeaterExtruder1")
+        self.assertEqual(self.read("PWMExtruder1", 4), 0)
+        self.assertEqual(self.read("HeaterExtruder1", 8, "f"), 0)
+
+    def test_invalid_target_cancels_heating(self):
+        for value in (float("nan"), float("inf"), 300):
+            self.heat()
+            bits = struct.unpack("<I", struct.pack("<f", value))[0]
+            self.call(
+                "_ZN11HeatManager20setTargetTemperatureEf", "HeaterExtruder1", bits
+            )
+            self.assertEqual(self.read("PWMExtruder1", 4), 0)
+            self.assertEqual(self.read("HeaterExtruder1", 8, "f"), 0)
+
+    def test_no_heat_before_first_conversion(self):
+        self.now += 100
+        self.call(
+            "_ZN11HeatManager20setTargetTemperatureEf", "HeaterExtruder1", 0x43480000
+        )
+        self.call("_ZN11HeatManager6updateEv", "HeaterExtruder1")
+        self.assertEqual(self.read("PWMExtruder1", 4), 0)
+
+        # A demand made before a valid sample must not arm the heater.
+        self.now += 100
+        self.write("IOAnalogExt1", 2673, 20)
+        self.call("_ZN11HeatManager6updateEv", "HeaterExtruder1")
+        self.assertEqual(self.read("PWMExtruder1", 4), 0)
+
+    def test_failed_seek_aborts_active_job(self):
+        self.job()
+        self.stub("_ZN7FatFile7seekSetEm", lambda *_: 0)
+        ptr = 0x20086100
+        self.write(ptr, 1024, fmt="H")  # hasS
+        self.write(ptr, 2, 32)
+        self.call("_Z8MCode_26P5GCode", ptr)
+        self.check_abort()
+
+    def test_bad_settings_edit_preserves_live_calibration(self):
+        # M206 T3 P<resolution> X... using this build's GCode layout.
+        command = 0x20086100
+        self.write(command, 512 | 2048 | 8, fmt="H")
+        self.write(command, self.read("_ZN7Motion18eprStartE"), 36)
+        self.write(command, 3, 100, "B")
+        for value in (82, 0, float("nan")):
+            self.write(command, value, 12, "f")
+            self.call("_Z9MCode_206P5GCode", command)
+            self.assertEqual(self.read("_ZN7Motion110resolutionE", fmt="f"), 82)
+
+    def test_home_button_returns_to_start(self):
+        self.write("_ZN3GUI5levelE", 2)
+        self.write(INPUT, self.read(INPUT) & ~(1 << 28))
+        self.call("_ZN3GUI14handleKeypressEv")
+        self.assertEqual(self.read("_ZN3GUI5levelE"), 0)
+
+    def test_no_resume_via_printer_during_park(self):
+        self.job()
+        self.call("_ZN6SDCard10pausePrintEb", "sd", 1)
+        self.call("_ZN7Printer13continuePrintEv")
+        self.assertEqual(self.read(MENU_MODE, fmt="H"), 23)
+
+    def test_fault_reset_does_not_replay_sd_file(self):
+        self.job()
+        self.stub("_ZN10FsBaseFile4readEv", lambda *_: -1)
+        self.call("_ZN17SDCardGCodeSource8readByteEv", "sdSource")
+        self.write("_ZN7Printer10failedModeE", 0, fmt="B")
+        self.call("_ZN6SDCard10startPrintEv", "sd")
+        self.assertEqual(self.read(MENU_MODE, fmt="H"), MOUNTED)
+
+    def test_stock_cooler_stays_on_during_heat_and_sensor_loss(self):
+        self.heat()
+        update = "_ZN19CoolerManagerHeater6updateEv"
+        self.call(update, "ExtruderCooler")
+        self.assertEqual(self.read("CoolerFan", 4), 255)
+        self.call("_ZN11HeatManager20setTargetTemperatureEf", "HeaterExtruder1", 0)
+        self.write("IOAnalogExt1", 2864, 20)
+        self.call(update, "ExtruderCooler")
+        self.assertEqual(self.read("CoolerFan", 4), 255)
+        self.write("IOAnalogExt1", 2673, 20)
+        self.call(update, "ExtruderCooler")
+        self.assertEqual(self.read("CoolerFan", 4), 0)
+
+    def test_m42_cannot_drive_board_pins(self):
+        command = 0x20086100
+        self.write(command, 2048 | 1024, fmt="H")
+        self.write(command, 255, 32)
+        self.write(command, 99, 36)
+        self.pins.clear()
+        self.call("_Z8MCode_42P5GCode", command)
+        self.assertFalse(self.pins)
+
+    def test_fatal_stop_cancels_pending_park(self):
+        self.job()
+        parks = []
+        self.stub("_ZN7Motion118moveToParkPositionEv", lambda *_: parks.append(True))
+        self.call("_ZN6SDCard9stopPrintEb", "sd", 1)
+        self.write("_ZN7Printer10failedModeE", 1, fmt="B")
+        self.call("_ZN6SDCard17printFullyStoppedEv", "sd")
+        self.assertFalse(parks)
 
 
 class Card:
@@ -524,7 +739,10 @@ class Card:
             sector = int.from_bytes(self.cmd[1:5], "big")
             self.cmd.clear()
             self.reply.append(255)
-            if cmd in (17, 18):  # Single block or one-block cluster in a multi-block read
+            if cmd in (
+                17,
+                18,
+            ):  # Single block or one-block cluster in a multi-block read
                 self.reads.append(sector)
                 self.reply.extend([0, 0xFE])
                 self.reply.extend(self.sectors.get(sector, bytes(512)))
@@ -543,5 +761,7 @@ class Card:
 
 
 if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        sys.exit("usage: uv run tests/davinci.py path/to/firmware.elf")
     IMAGE = Path(sys.argv.pop(1))
     unittest.main()

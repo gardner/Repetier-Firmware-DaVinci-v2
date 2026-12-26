@@ -439,6 +439,7 @@ public:
     static void detachEEPROM();
     static bool saveEEPROM();
     static bool validEEPROM(const char* data);
+    static bool validCalibration(const char* data);
     static void markEEPROMDirty();
 #endif
 #endif

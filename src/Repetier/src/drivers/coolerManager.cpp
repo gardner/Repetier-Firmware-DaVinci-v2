@@ -19,6 +19,13 @@
 #include "Repetier.h"
 
 void CoolerManagerHeater::update() {
+#ifdef DAVINCI_10
+    // The stock hotend can still be hot when the thermistor is unplugged.
+    if (heater->sensorFault()) {
+        pwm->set(maxPWM);
+        return;
+    }
+#endif
     float temp = RMath::max(heater->getTargetTemperature(), heater->getCurrentTemperature());
     if (temp < startTemp) {
         pwm->set(0);

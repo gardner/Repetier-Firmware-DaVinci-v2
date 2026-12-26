@@ -577,7 +577,7 @@ void HAL::analogStart(void) {
 
     // enable channels
     ADC->ADC_CHER = adcEnable;
-    ADC->ADC_CHDR = !adcEnable;
+    ADC->ADC_CHDR = (~adcEnable) & 0xffffu; // disable each unused channel
 
     // Initialize ADC mode register (some of the following params are not used here)
     // HW trigger disabled, use external Trigger, 12 bit resolution

@@ -1,5 +1,7 @@
 # Repetier-Firmware - the fast and user friendly firmware
 
+> **da Vinci 1.0 experiment** — See the [bench notes and build instructions](DAVINCI.md) before using this branch. Hardware testing is outstanding.
+
 ## Configuration and Installation
 
 Please read [our documentation](https://docfirmwarev2.repetier.com/config/introduction/)

@@ -658,6 +658,11 @@ void SDCard::printFullyStopped() {
         return;
     }
     scheduledStop = false;
+    // A fatal stop has already killed the motors and invalidated homing.
+    if (Printer::failedMode || GCode::hasFatalError()) {
+        GCodeSource::removeSource(&sdSource);
+        return;
+    }
     Motion1::moveToParkPosition();
     GCodeSource::removeSource(&sdSource);
     selectedFile.close();

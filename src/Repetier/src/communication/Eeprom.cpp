@@ -104,6 +104,22 @@ void EEPROM::update(GCode* com) {
             }
             break;
         }
+#ifdef DAVINCI_10
+        // Stage the proposed M206 value before the decoder can apply it or
+        // compute reciprocal steps/mm. Reject partial and non-finite inputs.
+        const unsigned widths[] = {1, 2, 4, 4};
+        const unsigned width = widths[com->T];
+        if (storePos >= reservedEnd || width > reservedEnd - storePos ||
+            (com->T == 3 && !isfinite(storeVar.f)))
+            return;
+        char candidate[EEPROM_BYTES];
+        memcpy(candidate, HAL::virtualEeprom, sizeof(candidate));
+        memcpy(candidate + storePos, &storeVar, width);
+        if (!HAL::validCalibration(candidate)) {
+            Com::printErrorFLN(PSTR("Invalid calibration"));
+            return;
+        }
+#endif
         callHandle();
     }
 }

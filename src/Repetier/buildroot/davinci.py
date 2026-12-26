@@ -1,4 +1,5 @@
 """Extend only this environment's Due variant. Never patch the installed core."""
+
 from pathlib import Path
 import shutil
 
@@ -16,13 +17,21 @@ cpp = dest / "variant.cpp"
 header = dest / "variant.h"
 code = cpp.read_text()
 pins = header.read_text()
-if code.count("  // END\n") != 1 or "i < PINS_COUNT" not in code or "(79u)" not in pins:
+count_define = "PINS_COUNT           (79u)"
+if (
+    code.count("  // END\n") != 1
+    or "i < PINS_COUNT" not in code
+    or pins.count(count_define) != 1
+):
     raise RuntimeError("Unexpected Arduino Due variant")
 extra = "".join(
     "  { PIOB, PIO_PB%d, ID_PIOB, PIO_INPUT, PIO_DEFAULT, PIN_ATTR_DIGITAL, "
     "NO_ADC, NO_ADC, NOT_ON_PWM, NOT_ON_TIMER },\n" % bit
     for bit in (3, 4, 5, 6, 7, 8, 9, 24)
 )
-cpp.write_text(code.replace("  // END\n", extra + "  // END\n")
-               .replace("i < PINS_COUNT", "i < 79u"))
-header.write_text(pins.replace("PINS_COUNT           (79u)", "PINS_COUNT           (100u)"))
+cpp.write_text(
+    code.replace("  // END\n", extra + "  // END\n").replace(
+        "i < PINS_COUNT", "i < 79u"
+    )
+)
+header.write_text(pins.replace(count_define, "PINS_COUNT           (100u)"))

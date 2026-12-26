@@ -94,31 +94,7 @@ public:
         return false;
 #endif
     }
-    virtual void setTargetTemperature(float temp) {
-        if (temp > maxTemperature) {
-            Com::printWarningF(PSTR("Selected temp. was higher then max. temperaure. Max. Temp:"));
-            Com::print(maxTemperature);
-            Com::println();
-            return;
-        }
-        // if (temp <= ((flags & FLAG_HEATMANAGER_FREEZER) == 0 ? getOffTemperature() : -200)) {
-        if (temp <= getOffTemperature()) {
-            output->set(0);
-            decoupleMode = DecoupleMode::NO_HEATING;
-        } else if (fabs(temp - currentTemperature) < 0.5 * decoupleVariance) {
-            decoupleMode = DecoupleMode::HOLDING;
-            lastDecoupleTest = HAL::timeInMilliseconds();
-        } else if (temp < currentTemperature) {
-            decoupleMode = DecoupleMode::COOLING;
-            lastDecoupleTest = HAL::timeInMilliseconds();
-            startTemperature = lastDecoupleTemp = currentTemperature;
-        } else {
-            decoupleMode = DecoupleMode::FAST_RISING;
-            lastDecoupleTest = HAL::timeInMilliseconds();
-            startTemperature = lastDecoupleTemp = currentTemperature;
-        }
-        targetTemperature = temp;
-    }
+    virtual void setTargetTemperature(float temp);
     void showTemperature(GUIAction action, FSTRINGPARAM(name), int extTemp, int bedTemp, int chamberTemp);
     inline bool isEnabled() {
         return decoupleMode != DecoupleMode::PAUSED && targetTemperature > MAX_ROOM_TEMPERATURE;

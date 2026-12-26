@@ -287,7 +287,7 @@ public:
     }
     inline void setS(int32_t val) {
         S = val;
-        params |= 8;
+        params |= 1024;
     }
     inline int32_t getS(int32_t def) {
         return hasS() ? S : def;
