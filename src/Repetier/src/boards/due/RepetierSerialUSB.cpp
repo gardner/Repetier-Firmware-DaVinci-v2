@@ -104,8 +104,13 @@ size_t RepetierSerialUSB::write(const uint8_t c) {
     if (!usb_task_cdc_isenabled() || !usb_task_cdc_dtr_active())
         return 0;
 
-    /* Wait until the PC has read the pending to be sent data */
+    /* Wait until the PC has read the pending to be sent data, but bound the
+       wait so a stalled host cannot freeze heater or motion control. */
+    millis_t start = HAL::timeInMilliseconds();
     while (usb_task_cdc_isenabled() && usb_task_cdc_dtr_active() && !udi_cdc_is_tx_ready()) {
+        if (HAL::timeInMilliseconds() - start >= 20UL) {
+            return 0;
+        }
     };
 
     /* Do not even bother sending anything if USB CDC is not enumerated

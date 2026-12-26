@@ -75,9 +75,13 @@ void Commands::commandLoop() {
             } else
 #else
 #if SDSUPPORT
-            if (sd.state == SDState::SD_WRITING) {
-                if (!(code->hasM() && code->M == 29u)) { // still writing to file
-                    sd.writeCommand(code);
+            if (sd.state == SDState::SD_WRITING || sd.discardUpload) {
+                if (!(code->hasM() && code->M == 29u)) { // still writing or discarding failed upload
+                    if (sd.state == SDState::SD_WRITING) {
+                        sd.writeCommand(code);
+                    } else {
+                        sd.lastWriteTimeMS = HAL::timeInMilliseconds();
+                    }
                 } else {
                     sd.finishWrite();
                 }
@@ -109,7 +113,7 @@ void Commands::commandLoop() {
 #else
 #if SDSUPPORT
             // 5 minute timeout if we never receive anything.
-            if (sd.state == SDState::SD_WRITING) {
+            if (sd.state == SDState::SD_WRITING || sd.discardUpload) {
                 if ((curTime - sd.lastWriteTimeMS) > (5ul * 60000ul)) {
                     GUI::setStatusP(PSTR("Receive timeout!"), GUIStatusLevel::WARNING);
                     sd.writeFailed = true;
@@ -159,9 +163,17 @@ void Commands::checkForPeriodicalActions(bool allowNewMoves) {
 
     executePeriodical = 0;
 #if SDSUPPORT && !NEW_FILE_HANDLING && SDCARDDETECT > -1
-    // Heat waits do not call Printer::defaultLoopActions.
-    if (sd.state == SDState::SD_PRINTING && HAL::digitalRead(SDCARDDETECT) != SDCARDDETECTINVERTED)
-        sd.unmount(false);
+    // Heat waits do not call Printer::defaultLoopActions. Debounce card detect
+    // across 3 consecutive 100 ms ticks so a single glitch cannot abort a job.
+    static uint8_t cardMissingTicks = 0;
+    if (sd.state == SDState::SD_PRINTING && HAL::digitalRead(SDCARDDETECT) != SDCARDDETECTINVERTED) {
+        if (++cardMissingTicks >= 3) {
+            cardMissingTicks = 0;
+            sd.unmount(false);
+        }
+    } else {
+        cardMissingTicks = 0;
+    }
 #endif
     EEPROM::timerHandler(); // store changes after timeout
     // include generic 100ms calls

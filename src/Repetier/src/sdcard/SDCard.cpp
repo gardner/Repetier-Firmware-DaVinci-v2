@@ -59,6 +59,7 @@ SDCard::SDCard()
     , scheduledPause(SDScheduledPause::NO_PAUSE)
     , scheduledStop(false)
     , writeFailed(false)
+    , discardUpload(false)
     , lastWriteTimeMS(0ul)
     , writtenBytes(0ul)
     , mountRetries(0ul)
@@ -277,6 +278,12 @@ void SDCard::unmount(const bool manual) {
     }
     if (state == SDState::SD_PRINTING || scheduledStop)
         abortPrint();
+    if (state == SDState::SD_WRITING) {
+        // Keep discarding incoming upload lines until M29 so an interrupted
+        // host transfer cannot execute the remainder of the G-code file.
+        discardUpload = true;
+        lastWriteTimeMS = HAL::timeInMilliseconds();
+    }
     mountRetries = 0u;
 
     if (!volumeLabel[0u]) {
@@ -968,15 +975,21 @@ void SDCard::printStatus(const bool getFilename) {
 
 void SDCard::startWrite(const char* filename) {
     if (state != SDState::SD_MOUNTED) {
+        discardUpload = true;
+        lastWriteTimeMS = HAL::timeInMilliseconds();
+        Com::printFLN(Com::tOpenFailedFile, filename);
         return;
     }
     // TODO: a way to cancel host filewrites from the fw side
     fileSystem.chdir();
     if (!selectedFile.open(filename, O_CREAT | O_APPEND | O_WRONLY | O_TRUNC)) {
+        discardUpload = true;
+        lastWriteTimeMS = HAL::timeInMilliseconds();
         Com::printFLN(Com::tOpenFailedFile, filename);
     } else {
         writtenBytes = 0ul;
         writeFailed = false;
+        discardUpload = false;
         GUI::setStatusP(PSTR("Receiving file..."), GUIStatusLevel::BUSY);
         Com::printFLN(Com::tWritingToFile, filename);
         lastWriteTimeMS = HAL::timeInMilliseconds();
@@ -987,6 +1000,11 @@ void SDCard::startWrite(const char* filename) {
 
 void SDCard::finishWrite() {
     if (state != SDState::SD_WRITING) {
+        if (discardUpload) {
+            discardUpload = false;
+            writeFailed = false;
+            Com::printFLN(Com::tErrorWritingToFile);
+        }
         return;
     }
     bool ok = !writeFailed && !selectedFile.getWriteError();
@@ -998,6 +1016,7 @@ void SDCard::finishWrite() {
         ok = false;
     }
     writeFailed = false;
+    discardUpload = false;
     state = SDState::SD_MOUNTED;
     if (ok) {
         Com::printFLN(Com::tDoneSavingFile);

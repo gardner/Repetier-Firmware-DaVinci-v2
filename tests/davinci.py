@@ -502,9 +502,19 @@ class DaVinci(unittest.TestCase):
 
     def test_card_loss_during_wait(self):
         self.job()
+        # A brief 100 ms switch bounce must not abort an active SD print.
         self.write(INPUT, 1 << 25)
         self.write("executePeriodical", 1, fmt="B")
         self.call("_ZN8Commands25checkForPeriodicalActionsEb")
+        self.assertTrue(self.read(MENU_MODE, fmt="H") & PRINTING)
+        self.write(INPUT, 0)
+        self.write("executePeriodical", 1, fmt="B")
+        self.call("_ZN8Commands25checkForPeriodicalActionsEb")
+        # Sustained card removal (3 consecutive 100 ms checks) must abort.
+        self.write(INPUT, 1 << 25)
+        for _ in range(3):
+            self.write("executePeriodical", 1, fmt="B")
+            self.call("_ZN8Commands25checkForPeriodicalActionsEb")
         self.check_abort()
 
     def test_read_error(self):
@@ -570,6 +580,60 @@ class DaVinci(unittest.TestCase):
                 else:
                     self.assertNotIn(b"Done saving file.", messages)
                     self.assertIn(b"Error writing to file", messages)
+
+    def test_interrupted_sd_upload_discards_until_m29(self):
+        # Card removed mid-upload must not execute remaining file commands.
+        self.stub("_ZN3GUI6updateEv")
+        self.write("IOAnalogExt1", 2673, 20)
+        self.mount()
+        self.settings_io()
+        rx = self.usb_stream(b"M28 TEST.GCO\nM104 S200\nM29\nM104 S190\n")
+        self.run_commands(1)  # opens TEST.GCO
+        self.call("_ZN6SDCard7unmountEb", "sd", 0)  # bumped mid-upload
+        self.run_commands(2)  # consumes M104 S200 (discarded) and M29 (ends discard)
+        self.assertEqual(self.read("HeaterExtruder1", 8, "f"), 0.0)
+        # After M29, normal commands resume.
+        self.run_commands(4)
+        self.assertFalse(rx)
+        self.assertEqual(self.read("HeaterExtruder1", 8, "f"), 190.0)
+
+    def test_failed_m28_open_discards_until_m29(self):
+        self.stub("_ZN3GUI6updateEv")
+        self.write("IOAnalogExt1", 2673, 20)
+        rx = self.usb_stream(b"M28 FAIL.GCO\nM104 S200\nM29\n")
+        self.run_commands(8)
+        self.assertFalse(rx)
+        self.assertEqual(self.read("HeaterExtruder1", 8, "f"), 0.0)
+
+    def test_usb_write_times_out_when_host_stalls(self):
+        self.stub("usb_task_cdc_isenabled", lambda *_: 1)
+        self.stub("usb_task_cdc_dtr_active", lambda *_: 1)
+        calls = [0]
+
+        def tx_not_ready(*_):
+            calls[0] += 1
+            self.now += 5
+            if calls[0] > 20:
+                self.fail("RepetierSerialUSB::write blocked without timeout")
+            return 0
+
+        self.stub("udi_cdc_is_tx_ready", tx_not_ready)
+        self.assertEqual(
+            self.call("_ZN17RepetierSerialUSB5writeEh", "SerialUSB", ord("A")), 0
+        )
+
+    def test_serial_out_of_order_discard_wraps_at_zero_not_128(self):
+        self.stub("_ZN3GUI6updateEv")
+        self.write("IOAnalogExt1", 2673, 20)
+        self.write("IOAnalogBed1", 3613, 20)
+        # Align ring buffer to 128 bytes (8 + 24*5) so M108\n starts at index 0.
+        rx = self.usb_stream(b"M576 S1\n" + b"M105\n" * 24)
+        self.run_commands(60)
+        self.assertFalse(rx)
+        rx = self.usb_stream(b"M108\nM104 S190\n")
+        self.run_commands(6)
+        self.assertFalse(rx)
+        self.assertEqual(self.read("HeaterExtruder1", 8, "f"), 190.0)
 
     def test_normal_eof(self):
         self.job()

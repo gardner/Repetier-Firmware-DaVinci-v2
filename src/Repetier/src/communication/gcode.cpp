@@ -1376,7 +1376,7 @@ void SerialGCodeSource::prefetchContent() {
                         }
                     }
                     if (ignoreCommand) { // skip this nonsense, free early
-                        bufWritePos = (bufWritePos > bufLengthRead ? bufWritePos - bufLengthRead : bufWritePos + SERIAL_IN_BUFFER - bufLengthRead);
+                        bufWritePos = (bufWritePos >= bufLengthRead ? bufWritePos - bufLengthRead : bufWritePos + SERIAL_IN_BUFFER - bufLengthRead);
                     } else { // flush data to be read in main thread
                         bufLength += bufLengthRead;
                     }
@@ -1404,7 +1404,7 @@ void SerialGCodeSource::prefetchContent() {
                 }
                 // empty lines are pushed through so the lower reader can recover from errors!
                 if (ignoreCommand) { // skip this nonsense, free early
-                    bufWritePos = (bufWritePos > bufLengthRead ? bufWritePos - bufLengthRead : bufWritePos + SERIAL_IN_BUFFER - bufLengthRead);
+                    bufWritePos = (bufWritePos >= bufLengthRead ? bufWritePos - bufLengthRead : bufWritePos + SERIAL_IN_BUFFER - bufLengthRead);
                 } else { // flush data to be read in main thread
                     bufLength += bufLengthRead;
                 }
