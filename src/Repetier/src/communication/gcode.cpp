@@ -518,14 +518,16 @@ void GCode::readFromSerial() {
             }
             sendAsBinary = (commandReceiving[0] & 128) != 0;
         } // first byte detection
+#if SDSUPPORT && !NEW_FILE_HANDLING
+        const bool lastSdByte = GCodeSource::activeSource == &sdSource && sd.selectedFilePos == sd.selectedFileSize;
+#else
+        constexpr bool lastSdByte = false;
+#endif
         if (sendAsBinary) {
-            if (commandsReceivingWritePosition < 2) {
-                continue;
-            }
             if (commandsReceivingWritePosition == 5 || commandsReceivingWritePosition == 4) {
                 binaryCommandSize = computeBinarySize((char*)commandReceiving);
             }
-            if (commandsReceivingWritePosition == binaryCommandSize) {
+            if (commandsReceivingWritePosition >= 4 && commandsReceivingWritePosition == binaryCommandSize) {
                 GCode* act = &commandsBuffered[bufferWriteIndex];
                 act->source = GCodeSource::activeSource;                           // we need to know where to write answers to
                 if (act->parseBinary(commandReceiving, binaryCommandSize, true)) { // Success
@@ -542,8 +544,14 @@ void GCode::readFromSerial() {
                 return;
             }
         } else { // ASCII command
-            char ch = commandReceiving[commandsReceivingWritePosition - 1];
-            if (ch == 0 || ch == '\n' || ch == '\r' || !GCodeSource::activeSource->isOpen() /*|| (!commentDetected && ch == ':')*/) { // complete line read
+            const char ch = commandReceiving[commandsReceivingWritePosition - 1];
+            const bool terminated = ch == 0 || ch == '\n' || ch == '\r' || !GCodeSource::activeSource->isOpen();
+            // Consume an unterminated last ASCII line before EOF rotates the
+            // source. Keep the final character, except inside a comment.
+            const bool discardLast = terminated || commentDetected || ch == ';';
+            if (terminated || (lastSdByte && (discardLast || commandsReceivingWritePosition < MAX_CMD_SIZE))) {
+                if (!discardLast)
+                    ++commandsReceivingWritePosition; // room for the trailing NUL
                 commandReceiving[commandsReceivingWritePosition - 1] = 0;
 #ifdef DEBUG_ECHO_ASCII
                 Com::printF(PSTR("Got:"));
@@ -580,7 +588,9 @@ void GCode::readFromSerial() {
                 }
             }
         }
-        if (commandsReceivingWritePosition == MAX_CMD_SIZE) {
+        // Only an oversized line or an incomplete binary record can reach
+        // this point at EOF. Neither may be reported as a successful print.
+        if (commandsReceivingWritePosition == MAX_CMD_SIZE || lastSdByte) {
             if (GCodeSource::activeSource->closeOnError()) { // this device does not support resends so all errors are final!
                 GCodeSource::activeSource->close();
                 GCodeSource::rotateSource();
@@ -1207,6 +1217,7 @@ void GCodeSource::rotateSource() { ///< Move active to next source
     //    printAllFLN(PSTR("Rotate:"),(int32_t)bestIdx);
     activeSource = sources[bestIdx];
     GCode::commandsReceivingWritePosition = 0;
+    GCode::commentDetected = false;
 }
 
 void GCodeSource::writeToAll(uint8_t byte) { ///< Write to all listening sources
@@ -1499,7 +1510,7 @@ bool SDCardGCodeSource::closeOnError() { // return true if the channel can not i
 bool SDCardGCodeSource::dataAvailable() { // would read return a new byte?
     if (sd.state == SDState::SD_PRINTING) {
         if (sd.selectedFilePos == sd.selectedFileSize) {
-            close();
+            sd.finishPrint();
             return false;
         }
         return true;
@@ -1527,11 +1538,10 @@ void SDCardGCodeSource::writeByte(uint8_t byte) {
 }
 
 void SDCardGCodeSource::close() {
-    if (sd.state == SDState::SD_PRINTING && sd.selectedFilePos != sd.selectedFileSize) {
+    // Parser errors can occur on the very last byte, including a bad
+    // checksum. Only dataAvailable() can declare a clean end of file.
+    if (sd.state == SDState::SD_PRINTING)
         sd.abortPrint();
-        return;
-    }
-    sd.finishPrint();
 }
 #endif
 #endif

@@ -385,11 +385,11 @@ class DaVinci(unittest.TestCase):
         self.call("_Z9MCode_303P5GCode", 0x20086100)
         self.assertFalse(any(writes), writes)
 
-    def job(self):
+    def job(self, data=b"M105\n"):
         root = self.card.sectors[130] = bytearray(512)
         root[:11] = b"JOB     GCO"
-        struct.pack_into("<HI", root, 26, 2, 5)
-        self.card.sectors[162] = b"M105\n".ljust(512, b"\0")
+        struct.pack_into("<HI", root, 26, 2, len(data))
+        self.card.sectors[162] = data.ljust(512, b"\0")
         self.mount()
         name = 0x20086100
         self.cpu.mem_write(name, b"JOB.GCO\0")
@@ -405,6 +405,81 @@ class DaVinci(unittest.TestCase):
         self.assertTrue(self.read("_ZN7Printer10failedModeE", fmt="B"))
         self.assertFalse(self.read("_ZN7Motion19axesHomedE"))
         self.assertFalse(self.read("_ZN7Motion16lengthE"))
+
+    def start_sd_input(self, data):
+        self.job(data)
+        self.write("_ZN11GCodeSource12activeSourceE", self.addr("sdSource"))
+        self.stub("_ZN3GUI6updateEv")
+
+    def run_commands(self, count=2):
+        for _ in range(count):
+            self.now += 250
+            self.call("_ZN8Commands11commandLoopEv")
+
+    def check_final_shutdown(self, data):
+        self.start_sd_input(data)
+        self.run_commands()
+        self.assertEqual(self.read(MENU_MODE, fmt="H"), MOUNTED)
+        self.assertFalse(self.read("_ZN7Printer10failedModeE", fmt="B"))
+        self.assertEqual(self.read("HeaterExtruder1", 8, "f"), 0)
+        self.assertEqual(self.read("PWMExtruder1", 4), 0)
+
+    def test_sd_shutdown_without_newline(self):
+        self.check_final_shutdown(b"M104 S0")
+
+    def test_sd_shutdown_with_inline_comment(self):
+        self.check_final_shutdown(b"M104 S0 ;turn off")
+
+    def test_sd_crlf_and_final_comment(self):
+        self.check_final_shutdown(b"M105\r\nM104 S0;")
+
+    def test_sd_final_command_once(self):
+        self.start_sd_input(b"M105")
+        calls = []
+        self.stub("_ZN8Commands12executeGCodeEP5GCode", lambda *_: calls.append(True))
+        self.run_commands(4)
+        self.assertEqual(calls, [True])
+
+    def check_serial_after_sd(self, data):
+        self.start_sd_input(data)
+        rx = deque()
+        self.stub("_ZN17SerialGCodeSource13dataAvailableEv", lambda *_: int(bool(rx)))
+        self.stub("_ZN17SerialGCodeSource8readByteEv", lambda *_: rx.popleft())
+        self.run_commands()
+        self.assertFalse(self.read(MENU_MODE, fmt="H") & PRINTING)
+        rx.extend(b"M104 S0\n")
+        self.run_commands(3)
+        self.assertFalse(rx)
+        self.assertEqual(self.read("PWMExtruder1", 4), 0)
+
+    def test_sd_comment_cannot_swallow_serial_command(self):
+        self.check_serial_after_sd(b";comment")
+
+    def test_sd_maximum_line_at_eof(self):
+        self.check_final_shutdown(b"M104 S0".ljust(95))
+
+    def test_sd_overlong_final_line_aborts(self):
+        self.check_serial_after_sd(b"G1".ljust(96))
+        self.check_abort()
+
+    def test_sd_incomplete_binary_aborts(self):
+        self.start_sd_input(b"\x80\x00\x01")
+        self.run_commands()
+        self.check_abort()
+
+    def test_sd_complete_binary_shutdown(self):
+        # Repetier v1 binary M104 S0, followed by the two Fletcher sums.
+        payload = struct.pack("<HBi", 0x482, 104, 0)
+        a = b = 0
+        for value in payload:
+            a = (a + value) % 255
+            b = (b + a) % 255
+        self.check_final_shutdown(payload + bytes([a, b]))
+
+    def test_sd_binary_bad_checksum_aborts(self):
+        self.start_sd_input(b"\x80\x00\x00\x00")
+        self.run_commands()
+        self.check_abort()
 
     def test_card_loss(self):
         self.job()
