@@ -577,6 +577,7 @@ public:
     }
     static INLINE void unsetAllSteppersDisabled() {
         flag0 &= ~PRINTER_FLAG0_STEPPER_DISABLED;
+        setAllKilled(false);
     }
     static INLINE bool isAnyTempsensorDefect() {
         return (flag0 & PRINTER_FLAG0_TEMPSENSOR_DEFECT);

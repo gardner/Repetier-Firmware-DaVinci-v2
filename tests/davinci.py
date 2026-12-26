@@ -1337,6 +1337,72 @@ class DaVinci(unittest.TestCase):
         self.call("_ZN6SDCard17printFullyStoppedEv", "sd")
         self.assertEqual(self.read("_ZN7Motion19memoryPosE"), 2)
 
+    def test_emergency_stop_halts_queued_moves_and_allows_recovery(self):
+        pins = self.capture_motor_pins()
+        coords = 0x20086100
+        self.cpu.mem_write(coords, struct.pack("<4f", 5.0, 0.0, 0.0, 0.0))
+        self.call("_ZN7Motion122moveRelativeByOfficialEPffb", coords, 0x41A00000, 0)
+        self.call("_ZN7Motion113emergencyStopEv")
+        self.assertEqual(self.read("_ZN7Motion16lengthE", fmt="b"), 0)
+        self.assertEqual(self.read("_ZN7Motion117lengthUnprocessedE", fmt="b"), 0)
+        self.assertEqual(self.read("_ZN7Motion17processE", fmt="b"), 0)
+        self.assertEqual(self.read("_ZN7Motion117intLengthBufferedE", fmt="i"), 0)
+        pins.clear()
+        for _ in range(400):
+            self.call("_ZN7Motion25timerEv")
+            for _ in range(40):
+                self.call("_ZN7Motion35timerEv")
+        self.assertEqual(self.read("_ZN7Motion16lengthE", fmt="b"), 0)
+        self.assertEqual(pins[0x400E1430, 1 << 5], 0)
+        # After clearing fault state, fresh moves must still plan and drain cleanly.
+        self.write("_ZN7Motion19axesHomedE", 7)
+        self.move([1, 0, 0, 0])
+        self.assertEqual(pins[0x400E1430, 1 << 5], 80)
+
+    def test_heater_runaway_stays_off_during_fatal_stop_wait(self):
+        self.stub("_ZN3GUI6updateEv")
+        self.stub("_ZN8Commands17printTemperaturesEv")
+        self.heat()
+        self.heat(bed=True)
+        self.write("_ZN7Motion19axesHomedE", 7)
+        coords = 0x20086100
+        self.cpu.mem_write(coords, struct.pack("<4f", 5.0, 0.0, 0.0, 0.0))
+        self.call("_ZN7Motion122moveRelativeByOfficialEPffb", coords, 0x41A00000, 0)
+        seen_pwm = []
+
+        def tick(cpu, address, size, data):
+            self.now += 100
+            self.write("executePeriodical", 1, fmt="B")
+            seen_pwm.append(
+                (self.read("PWMExtruder1", 4, "B"), self.read("PWMBed1", 4, "B"))
+            )
+            if len(seen_pwm) >= 5:
+                self.write("_ZN7Motion16lengthE", 0, fmt="b")
+                self.write("_ZN7Motion26lengthE", 0, fmt="b")
+                self.write("_ZN7Motion36lengthE", 0, fmt="b")
+
+        handler = self.addr("_ZN8Commands25checkForPeriodicalActionsEb") & ~1
+        self.cpu.hook_add(UC_HOOK_CODE, tick, begin=handler, end=handler)
+        self.now += 20100
+        self.call("_ZN11HeatManager6updateEv", "HeaterExtruder1")
+        self.assertGreaterEqual(len(seen_pwm), 5)
+        self.assertTrue(all(h == 0 and b == 0 for h, b in seen_pwm), seen_pwm)
+        self.assertEqual(self.read("HeaterExtruder1", 8, "f"), 0.0)
+        self.assertEqual(self.read("HeatedBed1", 8, "f"), 0.0)
+        self.assertNotEqual(self.read("HeaterExtruder1", 4, "B"), 0)
+
+    def test_fatal_error_disables_motors_even_after_prior_idle_kill(self):
+        self.stub("_ZN3GUI6updateEv")
+        self.stub("_ZN8Commands17printTemperaturesEv")
+        self.call("_ZN7Printer4killEhb", 0, 1)
+        self.assertTrue(self.read("_ZN7Printer5flag0E", fmt="B") & 1)
+        self.call("_ZN11PrinterType12enableMotorsEl", 1)
+        self.assertFalse(self.read("_ZN7Printer5flag0E", fmt="B") & 1)
+        msg = 0x20086100
+        self.cpu.mem_write(msg, b"Homing failed\0")
+        self.call("_ZN5GCode10fatalErrorEPKch", msg, 3)
+        self.assertTrue(self.read("_ZN7Printer5flag0E", fmt="B") & 1)
+
 
 class Card:
     """Reply to SdFat initialization and reads of a FAT16 volume."""

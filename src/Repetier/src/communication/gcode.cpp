@@ -1098,6 +1098,9 @@ void GCode::printCommand() {
 
 void GCode::fatalError(FSTRINGPARAM(message), uint8_t flags) {
     fatalErrorMsg = message;
+    if (flags & FATAL_FLAG_HEATER) {
+        HeatManager::disableAllHeaters();
+    }
     Printer::stopPrint();
     if (flags & FATAL_FLAG_SLOW_STOP) {
         if (Motion1::isAxisHomed(Z_AXIS) && Motion1::currentPosition[Z_AXIS] < Motion1::maxPos[Z_AXIS] - 15) {
@@ -1108,9 +1111,11 @@ void GCode::fatalError(FSTRINGPARAM(message), uint8_t flags) {
         }
         Commands::waitUntilEndOfAllMoves();
     } else {
+        Printer::failedMode = true;
         Motion1::emergencyStop();
     }
     EVENT_FATAL_ERROR_OCCURED
+    Printer::setAllKilled(false);
     Printer::kill(!(flags & FATAL_FLAG_HEATER), flags & FATAL_FLAG_MOTORS);
     Printer::failedMode = true;
     reportFatalError();

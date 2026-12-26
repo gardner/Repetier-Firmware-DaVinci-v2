@@ -124,6 +124,7 @@ public:
         // Com::printFLN(PSTR("setError:"), (int)err);
         if (err != HeaterError::NO_ERROR) {
             output->set(0);
+            targetTemperature = getOffTemperature();
             decoupleMode = DecoupleMode::NO_HEATING;
         }
     }

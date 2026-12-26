@@ -350,9 +350,18 @@ void Motion1::emergencyStop() {
     InterruptProtectedBlock block;
     Motion3::init();
     Motion2::init();
+    for (int i = 0; i < PRINTLINE_CACHE_SIZE; i++) {
+        buffers[i].flags = 0;
+        buffers[i].state = Motion1State::FREE;
+    }
     last = first = length = 0;
+    process = lengthUnprocessed = 0;
+    intLengthBuffered = 0;
     axesHomed = 0;
+    axesTriggered = 0;
+    motorTriggered = 0;
     endstopMode = EndstopMode::DISABLED;
+    Motion2::setMotorPositionFromTransformed();
     Printer::setHomedAll(false);
 }
 /// Compute safety margin required by rotation and sheer to not leave allowed region
@@ -1007,6 +1016,9 @@ void Motion1::correctBumpOffset() {
 }
 
 bool Motion1::queueMove(float feedrate, bool secondaryMove) {
+    if (Printer::failedMode) {
+        return false;
+    }
     if (!PrinterType::positionAllowed(destinationPositionTransformed, currentPosition[Z_AXIS])) {
         Com::printWarningFLN(PSTR("Move to illegal position prevented! Position should not be trusted any more!"));
         if (Printer::debugEcho()) {
@@ -1066,6 +1078,10 @@ bool Motion1::queueMove(float feedrate, bool secondaryMove) {
         return true;
     }
 
+    waitForXFreeMoves(1);
+    if (Printer::failedMode) {
+        return false;
+    }
     insertWaitIfNeeded(); // for buffer fillup on first move
     // Some tools need to add changes on switch
     if (secondaryMove != wasLastSecondary) {

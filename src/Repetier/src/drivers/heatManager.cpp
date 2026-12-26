@@ -219,7 +219,8 @@ void HeatManager::update() {
     }
     lastUpdate = time;
     if (error != HeaterError::NO_ERROR) {
-        if (sensorFault()) {
+        if (sensorFault() || Printer::failedMode || GCode::hasFatalError()) {
+            output->set(0);
             return; // do nothing in error state
         } else {
 #if defined(PERMANENT_HEATER_ERRORS)
@@ -283,6 +284,11 @@ void HeatManager::update() {
     } else {
         setCurrentTemperature(input->get());
     }
+    if (Printer::failedMode || GCode::hasFatalError()) {
+        output->set(0);
+        decoupleMode = DecoupleMode::NO_HEATING;
+        return;
+    }
     if (targetTemperature <= ((flags & FLAG_HEATMANAGER_FREEZER) == 0 ? MAX_ROOM_TEMPERATURE : getOffTemperature())) { // heater disabled
         output->set(0);
         decoupleMode = DecoupleMode::NO_HEATING;
@@ -304,6 +310,7 @@ void HeatManager::update() {
                 Com::print(decouplePeriod);
                 Com::println();
                 setError(HeaterError::NO_HEATUP);
+                disableAllHeaters();
                 GCode::fatalError(PSTR("Heater decoupled during rising"));
                 Printer::setAnyTempsensorDefect();
 #if defined(PERMANENT_HEATER_ERRORS)
@@ -343,6 +350,7 @@ void HeatManager::update() {
                 Com::printFloat(tempError, 2);
                 Com::println();
                 setError(HeaterError::LEAVING_RANGE);
+                disableAllHeaters();
                 GCode::fatalError(PSTR("Heater decoupled during hold"));
 #if defined(PERMANENT_HEATER_ERRORS)
                 GUI::stopUpdating = true;
@@ -461,6 +469,8 @@ void HeatManager::waitForTargetTemperature() {
             }
         }
         if (maxWait && time - startTime >= maxWait) {
+            setError(HeaterError::NO_HEATUP);
+            disableAllHeaters();
             GCode::fatalError(PSTR("Target temp. not reached within set time limit"));
 #if defined(PERMANENT_HEATER_ERRORS)
             GUI::stopUpdating = true;
