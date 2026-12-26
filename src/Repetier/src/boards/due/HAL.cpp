@@ -569,6 +569,11 @@ void HAL::analogStart(void) {
     // ensure we can write to ADC registers
     ADC->ADC_WPMR = 0x41444300u;   //ADC_WPMR_WPKEY(0);
     pmc_enable_periph_clk(ID_ADC); // enable adc clock
+#ifdef DAVINCI_10
+    // Keep hotend (AD13/PB20) and bed (AD14/PB21) thermistor pins as
+    // pull-up-free inputs independent of Arduino variant init.
+    PIO_Configure(PIOB, PIO_INPUT, PIO_PB20 | PIO_PB21, PIO_DEFAULT);
+#endif
     adcEnable = 0;
 
     for (int i = 0; i < MAX_ANALOG_INPUTS; i++) {

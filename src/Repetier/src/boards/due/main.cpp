@@ -34,7 +34,20 @@ extern void SysTick_Handler( void )
 // Weak empty variant initialization function.
 // May be redefined by variant files.
 void initVariant() __attribute__((weak));
-void initVariant() { }
+void initVariant() {
+#ifdef DAVINCI_10
+    // Reclaim heater, stepper, and beeper pins from Arduino init()'s USART/CAN
+    // peripheral assignments before delay(1) and setup(), and ensure thermistor
+    // analog inputs have pull-ups disabled.
+    PIO_Configure(PIOA, PIO_OUTPUT_0, PIO_PA12 | PIO_PA13, PIO_DEFAULT);
+    PIO_Configure(PIOA, PIO_OUTPUT_1, PIO_PA0, PIO_DEFAULT);
+    PIO_Configure(PIOB, PIO_OUTPUT_0, PIO_PB15, PIO_DEFAULT);
+    PIO_Configure(PIOB, PIO_OUTPUT_1, PIO_PB5 | PIO_PB8, PIO_DEFAULT);
+    PIO_Configure(PIOB, PIO_INPUT, PIO_PB20 | PIO_PB21, PIO_DEFAULT);
+    PIO_Configure(PIOD, PIO_OUTPUT_0, PIO_PD4 | PIO_PD5, PIO_DEFAULT);
+    PIO_Configure(PIOD, PIO_OUTPUT_1, PIO_PD6, PIO_DEFAULT);
+#endif
+}
 
 /*
  * \brief Main entry point of Arduino application
