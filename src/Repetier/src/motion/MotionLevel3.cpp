@@ -35,6 +35,7 @@ fast8_t Motion3::lastParentId;
 void Motion3::init() {
     act = nullptr;
     actM1 = nullptr;
+    actM2 = nullptr;
     lastParentId = skipParentId = 255; // does not exists so nothing is skipped
     length = last = nextActId = 0;
     for (fast8_t i = 0; i < NUM_MOTION3_BUFFER; i++) {

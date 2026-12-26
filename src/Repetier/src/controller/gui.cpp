@@ -105,6 +105,10 @@ void GUI::init() {
 }
 #endif
 
+#ifdef DAVINCI_10
+static volatile bool homeRequested = false;
+#endif
+
 void GUI::update() {
 #if DISPLAY_DRIVER != DRIVER_NONE
     millis_t timeDiff = HAL::timeInMilliseconds() - lastRefresh;
@@ -112,6 +116,9 @@ void GUI::update() {
     if (curBootState == GUIBootState::DISPLAY_INIT) { // Small delay before we start processing
         processInit();
         nextAction = GUIAction::NONE;
+#ifdef DAVINCI_10
+        homeRequested = false;
+#endif
         contentChanged = false;
         return;
     } else if (curBootState == GUIBootState::IN_INTRO) { // Boot screen
@@ -135,6 +142,15 @@ void GUI::update() {
             }
         }
     }
+
+#ifdef DAVINCI_10
+    if (homeRequested) {
+        homeRequested = false;
+        resetMenu();
+        lastAction = HAL::timeInMilliseconds();
+        contentChanged = true;
+    }
+#endif
 
     if (nextAction == GUIAction::BACK) {
         Printer::playDefaultSound(DefaultSounds::OK);
@@ -362,7 +378,7 @@ void GUI::handleKeypress() {
     held = true;
     lastPress = now;
     if (home) {
-        resetMenu();
+        homeRequested = true;
     } else if (back) {
         backKey();
     } else if (click) {

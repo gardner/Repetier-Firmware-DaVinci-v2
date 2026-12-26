@@ -44,6 +44,7 @@ static uint32_t adcEnable = 0;
 
 char HAL::virtualEeprom[EEPROM_BYTES] = { 0, 0, 0, 0, 0, 0, 0 };
 bool HAL::wdPinged = true;
+bool HAL::wdTimerActive = false;
 uint8_t HAL::i2cError = 0;
 BootReason HAL::startReason = BootReason::UNKNOWN;
 
@@ -169,6 +170,7 @@ void HAL::setupTimer() {
         }
     }
 #endif
+    wdTimerActive = true;
 }
 
 // Called within checkForPeriodicalActions (main loop, more or less)

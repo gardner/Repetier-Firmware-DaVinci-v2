@@ -1345,10 +1345,45 @@ class DaVinci(unittest.TestCase):
         self.assertLessEqual(ticks[0], 3)
 
     def test_home_button_returns_to_start(self):
+        self.write("_ZN3GUI12curBootStateE", 2, fmt="B")  # GUIBootState::READY
         self.write("_ZN3GUI5levelE", 2)
         self.write(INPUT, self.read(INPUT) & ~(1 << 28))
+        # ISR keypress handler must defer menu mutation to main-loop GUI::update().
         self.call("_ZN3GUI14handleKeypressEv")
+        self.assertEqual(self.read("_ZN3GUI5levelE"), 2)
+        self.stub("_ZN3GUI14handleKeypressEv")
+        self.stub("_ZN3GUI7refreshEv")
+        self.call("_ZN3GUI6updateEv")
         self.assertEqual(self.read("_ZN3GUI5levelE"), 0)
+
+    def test_watchdog_mr_written_once_with_configured_interval(self):
+        writes = []
+        wdt_cr, wdt_mr = 0x400E1A50, 0x400E1A54
+        self.cpu.hook_add(
+            UC_HOOK_MEM_WRITE,
+            lambda cpu, acc, addr, sz, val, _: writes.append((addr, val)),
+            begin=wdt_cr,
+            end=wdt_mr + 3,
+        )
+        self.call("_ZN7Printer5setupEv")
+        mr_writes = [val for addr, val in writes if addr == wdt_mr]
+        cr_writes = [val for addr, val in writes if addr == wdt_cr]
+        self.assertEqual(mr_writes, [0x14002400], [hex(v) for v in mr_writes])
+        self.assertIn(0xA5000001, cr_writes)
+
+    def test_automount_defers_while_printing(self):
+        # Card inserted mid-USB print must wait until printing ends.
+        self.write(INPUT, 7 << 26)  # card present (PA25 low)
+        self.call("_ZN7Printer11setPrintingEh", 1)
+        self.call("_ZN6SDCard9automountEv", "sd")
+        self.now += 500
+        self.call("_ZN6SDCard9automountEv", "sd")
+        self.assertEqual(self.read(MENU_MODE, fmt="H") & MOUNTED, 0)
+        self.call("_ZN7Printer11setPrintingEh", 0)
+        self.call("_ZN6SDCard9automountEv", "sd")
+        self.now += 500
+        self.call("_ZN6SDCard9automountEv", "sd")
+        self.assertEqual(self.read(MENU_MODE, fmt="H") & MOUNTED, MOUNTED)
 
     def test_no_resume_via_printer_during_park(self):
         self.job()
@@ -1442,8 +1477,8 @@ class DaVinci(unittest.TestCase):
         self.call("_ZN7Motion118moveToParkPositionEv")
         self.assertFalse(printer, printer)
         self.assertEqual(len(official), 2, official)
-        self.assertEqual(official[0][:2], (0.0, 200.0))
-        self.assertEqual(official[1][2], 5.0)
+        self.assertEqual(official[0][2], 5.0)
+        self.assertEqual(official[1][:2], (0.0, 200.0))
 
     def test_m402_on_empty_memory_stack_does_not_move(self):
         self.write("_ZN7Motion19axesHomedE", 7)

@@ -324,6 +324,7 @@ public:
     // as long as hal eeprom functions are used.
     static char virtualEeprom[EEPROM_BYTES];
     static bool wdPinged;
+    static bool wdTimerActive;
     static uint8_t i2cError;
     static BootReason startReason;
 
@@ -351,9 +352,8 @@ public:
         updateStartReason();
 #if !FEATURE_WATCHDOG
         WDT_Disable(WDT); // Disable watchdog
-#else
-        WDT->WDT_MR |= WDT_MR_WDDBGHLT; // Disable watchdog when debugging only.
 #endif
+        // WDT_MR is write-once on SAM3X; configure it completely in startWatchdog().
 
 #if defined(TWI_CLOCK_FREQ) && TWI_CLOCK_FREQ > 0 //init i2c if we have a frequency
         HAL::i2cInit(TWI_CLOCK_FREQ);
@@ -735,17 +735,19 @@ public:
 
     // Watchdog support
     inline static void startWatchdog() {
-        //WDT->WDT_MR = WDT_MR_WDRSTEN | WATCHDOG_INTERVAL | 0x0fff0000; //(WATCHDOG_INTERVAL << 16);
-        //WDT->WDT_CR = 0xA5000001;
         WDT->WDT_CR = 0xA5000001; //reset clock before updating WDD
         delayMicroseconds(92);    //must wait a minimum of 3 slow clocks before updating WDT_MR after writing WDT_CR
-        WDT->WDT_MR = WDT_MR_WDRSTEN | WATCHDOG_INTERVAL | (WATCHDOG_INTERVAL << 16);
+        WDT->WDT_MR = WDT_MR_WDDBGHLT | WDT_MR_WDRSTEN | WATCHDOG_INTERVAL | (WATCHDOG_INTERVAL << 16);
         WDT->WDT_CR = 0xA5000001;
     };
     inline static void stopWatchdog() { }
     inline static void pingWatchdog() {
 #if FEATURE_WATCHDOG
-        wdPinged = true;
+        if (wdTimerActive) {
+            wdPinged = true;
+        } else {
+            WDT->WDT_CR = 0xA5000001;
+        }
 #endif
     };
 

@@ -36,6 +36,7 @@ void Motion2::init() {
     length = nextActId = 0;
     actM1 = nullptr;
     lastMotorIdx = 0;
+    advanceSteps = 0;
     for (fast8_t i = 0; i < NUM_MOTION2_BUFFER; i++) {
         buffers[i].id = i;
     }

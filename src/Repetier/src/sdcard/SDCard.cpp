@@ -76,6 +76,14 @@ void SDCard::automount() {
         ? HAL::digitalRead(SDCARDDETECT)
         : !HAL::digitalRead(SDCARDDETECT);
     if (pinLevel && state == SDState::SD_UNMOUNTED) {
+#ifdef DAVINCI_10
+        // Defer card mount and directory scan while printing or moving so
+        // hot-inserting an SD card mid-USB print cannot stall heater control.
+        if (Printer::isPrinting() || Motion1::length > 0) {
+            mountDebounceTimeMS = 0ul;
+            return;
+        }
+#endif
         if (!mountDebounceTimeMS) {
             mountDebounceTimeMS = HAL::timeInMilliseconds();
             mountRetries = 0ul;
