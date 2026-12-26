@@ -53,18 +53,18 @@ faults. It relies on symbols and field offsets in this particular build.
 Changing the ABI or profile requires checking those offsets again.
 
 The tests exercise C++ initialization and printer setup, individual axis
-pulses, coordinated X/E motion, key handling, warning text, temperature
-conversion, heater faults, PID autotuning, fan commands, SD job state
-transitions, the SD-to-serial handoff and calibration storage. Clock checks
-compare instruction counts. They cannot establish electrical timing, USB
-enumeration, interrupt latency, watchdog operation or physical print quality.
-The tests simulate failed writes and closes. The FAT16 read test uses the
-linked filesystem code.
+pulses, coordinated X/E motion, homing failure shutdown, parking and pause
+isolation, key handling, warning text, temperature conversion, heater faults
+(including stalls below target and wait timeouts), PID autotuning, fan
+commands, USB serial long comments, SD job state transitions and uploads,
+the SD-to-serial handoff and calibration storage across M-codes, LCD menus
+and M500/M501/M502. Clock checks compare instruction counts. They cannot
+establish electrical timing, USB enumeration, interrupt latency, watchdog
+operation or physical print quality. The tests simulate failed writes and
+closes. The FAT16 read test uses the linked filesystem code.
 
-On 26 December 2026 (NZDT), two clean builds of the code at `4ca6264`
-produced identical binaries. All 69 ARM tests passed. The original ten
-review checks reproduced five failures on `2660bae` and passed unchanged
-on the revised image. These checks overlap the expanded suite.
+On 26 December 2026 (NZDT), two clean builds of the code at `48a7ba3`
+produced identical binaries. All 85 ARM tests passed.
 
 ## Settings and faults
 
@@ -77,31 +77,45 @@ which can overwrite that file. Recheck calibration before reusing settings.
 
 The loader checks the layout, checksum and motion and heater parameters
 at startup. It verifies homing backoff, park coordinates, tool limits,
-filament diameter and retraction settings. This single-tool profile assumes
+filament diameter and retraction settings. Live commands (M92, M200–M204,
+M207, M218, M900) and LCD extruder/PID editors enforce the same ranges, and
+single-tool XYZ offset menus are hidden. This single-tool profile assumes
 zero tool offsets and an identity leveling matrix. Travel calculations use
 that matrix even when leveling is disabled. M206 validates edits against
-pending changes, including updated travel limits. Later card insertion does
-not change live calibration.
+pending changes, including updated travel limits. M502 restores active tool
+settings and reattaches the extruder motor. Failed M500 saves leave the RAM
+settings mirror intact so M501 reloads the last valid record. Later card
+insertion does not change live calibration.
 
 M500 or LCD Save explicitly enables writes to a new card. A failed save is
 reported and retried after 15 seconds while the same card remains mounted.
 Power loss during replacement can leave a partial file. The checksum detects
 some damage and provides no authentication.
 
-The SD parser accepts a final ASCII line without a newline and clears
-comment state before changing sources. The parser aborts the job on an
-overlong command (more than 95 bytes of ASCII command text), an incomplete
-binary record, a failed checksum or an unrecoverable read or seek error.
-Card loss during a job also cancels it and invalidates homing. A normal
-end of file still relies on explicit shutdown commands in the job.
+The USB serial emergency parser discards comment body bytes before they can
+fill the 128-byte prefetch buffer, preventing long slicer comments from
+stalling subsequent commands. The SD parser accepts a final ASCII line
+without a newline and clears comment state before changing sources. The
+parser aborts the job on an overlong command (more than 95 bytes of ASCII
+command text), an incomplete binary record, a failed checksum or an
+unrecoverable read or seek error. SD file uploads (M28/M29) check write,
+sync, close and receive-timeout errors before reporting completion. Card
+loss during a job cancels it and invalidates homing. Failed homing halts
+immediately without marking the axis homed or commanding an extra Z lift,
+and SD pause/resume tracks its saved position separately from the M401/M402
+stack. A normal end of file still relies on explicit shutdown commands in
+the job.
 
 A bad temperature sample removes heater demand.
 The hotend fan is requested during heating and on sensor failure. The
-hotend and bed have separate no-rise timeout limits of 20 and 300 seconds.
-M303 starts only below its target. During calibration it checks for at least
-a 1 °C rise per timeout window and restarts that check on each heating phase.
-It also checks that temperature falls if cooling still uses nonzero PWM.
-A stalled powered phase, sensor loss or excessive temperature trips a fatal
+hotend and bed have separate no-rise timeout limits of 20 and 300 seconds,
+enforced both during warmup (until within 2 °C of target) and if a holding
+heater stalls more than 2 °C below target. Optional max-wait limits compare
+elapsed time cleanly across timer rollover. M303 starts only below its
+target, checks for at least a 1 °C rise per timeout window (restarting on
+each heating phase), checks that temperature falls if cooling still uses
+nonzero PWM, and refreshes derived PID gains when storing results. A
+stalled powered phase, sensor loss or excessive temperature trips a fatal
 stop. Normal cancellation removes heater demand without creating a fault.
 Resolve the cause before using M999. The reset does not request heat.
 
