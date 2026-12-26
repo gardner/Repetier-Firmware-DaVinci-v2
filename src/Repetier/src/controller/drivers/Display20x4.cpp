@@ -351,6 +351,81 @@ void initializeLCD() {
 // ----------- end direct LCD driver
 #endif
 
+#if LCD_CONNECTOR == LCD_CONNECTOR_8BIT_PARALLEL
+void lcdWriteByte(uint8_t c, uint8_t rs) {
+    HAL::delayMicroseconds(UI_DELAYPERCHAR);
+    WRITE(UI_DISPLAY_RS_PIN, rs);
+    HAL::delayMicroseconds(5);
+    WRITE(UI_DISPLAY_D0_PIN, c & 0x01);
+    WRITE(UI_DISPLAY_D1_PIN, c & 0x02);
+    WRITE(UI_DISPLAY_D2_PIN, c & 0x04);
+    WRITE(UI_DISPLAY_D3_PIN, c & 0x08);
+    WRITE(UI_DISPLAY_D4_PIN, c & 0x10);
+    WRITE(UI_DISPLAY_D5_PIN, c & 0x20);
+    WRITE(UI_DISPLAY_D6_PIN, c & 0x40);
+    WRITE(UI_DISPLAY_D7_PIN, c & 0x80);
+    WRITE(UI_DISPLAY_ENABLE_PIN, HIGH); // enable pulse must be >450ns
+    HAL::delayMicroseconds(5);
+    WRITE(UI_DISPLAY_ENABLE_PIN, LOW);
+    HAL::delayMicroseconds(5);
+}
+
+void initializeLCD() {
+    if (GUI::curBootState != GUIBootState::DISPLAY_INIT) {
+        return;
+    }
+
+#ifdef DAVINCI_10
+    SET_OUTPUT(45); // R/W is wired. Keep the LCD in write mode.
+    WRITE(45, LOW);
+    SET_OUTPUT(78);
+    WRITE(78, HIGH);
+#endif
+    SET_OUTPUT(UI_DISPLAY_D0_PIN);
+    SET_OUTPUT(UI_DISPLAY_D1_PIN);
+    SET_OUTPUT(UI_DISPLAY_D2_PIN);
+    SET_OUTPUT(UI_DISPLAY_D3_PIN);
+    SET_OUTPUT(UI_DISPLAY_D4_PIN);
+    SET_OUTPUT(UI_DISPLAY_D5_PIN);
+    SET_OUTPUT(UI_DISPLAY_D6_PIN);
+    SET_OUTPUT(UI_DISPLAY_D7_PIN);
+    SET_OUTPUT(UI_DISPLAY_RS_PIN);
+#if UI_DISPLAY_RW_PIN > -1
+    SET_OUTPUT(UI_DISPLAY_RW_PIN);
+    WRITE(UI_DISPLAY_RW_PIN, LOW);
+#endif
+    WRITE(UI_DISPLAY_RS_PIN, LOW);
+    HAL::delayMicroseconds(5);
+    SET_OUTPUT(UI_DISPLAY_ENABLE_PIN);
+    HAL::delayMicroseconds(5);
+    WRITE(UI_DISPLAY_ENABLE_PIN, LOW);
+    HAL::delayMilliseconds(10);
+
+    // Winstar WH1604A 8-bit initialization sequence.
+    lcdCommand(LCD_8BIT | LCD_2LINE | LCD_5X7);
+    HAL::delayMicroseconds(150);
+    lcdCommand(LCD_8BIT | LCD_2LINE | LCD_5X7);
+    HAL::delayMicroseconds(150);
+    lcdCommand(LCD_8BIT | LCD_2LINE | LCD_5X7);
+    HAL::delayMicroseconds(150);
+    lcdCommand(LCD_DISPLAYON | LCD_CURSOROFF | LCD_BLINKINGOFF);
+    HAL::delayMicroseconds(150);
+    lcdCommand(LCD_CLEAR);
+    HAL::delayMilliseconds(8);
+    lcdCommand(LCD_INCREASE | LCD_DISPLAYSHIFTOFF);
+    HAL::delayMicroseconds(150);
+    HAL::delayMilliseconds(10);
+
+    createChar(1, character_back);
+    createChar(2, character_degree);
+    createChar(3, character_selected);
+    createChar(4, character_unselected);
+    createChar(5, character_temperature);
+    createChar(6, character_folder);
+    createChar(7, character_ready);
+}
+#endif
+
 #if LCD_CONNECTOR == LCD_CONNECTOR_I2C_4BIT_PARALLEL
 // ============= I2C LCD Display driver ================
 inline void lcdStartWrite() {
@@ -734,9 +809,15 @@ void GUI::processInit() {
     // sending commands seems to be safe for these little
     // character displays, otherwise you might get gibberish/
     // glitched characters etc.
+#ifdef DAVINCI_10
+    if (++init100msTicks < 5 || curBootState != GUIBootState::DISPLAY_INIT) { // 500 ms for Winstar WH1604A
+        return;
+    }
+#else
     if (++init100msTicks < 3 || curBootState != GUIBootState::DISPLAY_INIT) { // 300 ms
         return;
     }
+#endif
 
     initializeLCD();
     handleKeypress();
@@ -746,7 +827,11 @@ void GUI::processInit() {
     bufClear();
     setStatusP(PSTR("Ready"), GUIStatusLevel::REGULAR);
     bufClear();
+#ifdef DAVINCI_10
+    bufAddStringP(PSTR("Repetier-FW"));
+#else
     bufAddStringP(PSTR("Repetier-Firmware"));
+#endif
     printRow(0, buf);
     bufClear();
     bufAddStringP(PSTR(REPETIER_VERSION));
@@ -1232,6 +1317,24 @@ void GUI::showScrollbar(GUIAction& action, float percent, uint16_t min, uint16_t
 //void printProgress(GUIAction action, void* data) __attribute__((weak, alias("WprintProgress")));
 //void startScreen(GUIAction action, void* data) __attribute__((weak, alias("WstartScreen")));
 
+#ifdef DAVINCI_10
+static void bufAddCompactTemp(HeatManager* hm) {
+    if (hm->getError() != HeaterError::NO_ERROR) {
+        GUI::bufAddStringP(PSTR(" Defect"));
+    } else if (hm->isUnplugged()) {
+        GUI::bufAddStringP(PSTR("  ---  "));
+    } else {
+        GUI::bufAddFloat(hm->getCurrentTemperature(), 3, 0);
+        GUI::bufAddChar('/');
+        if (hm->isOff() || hm->isPaused()) {
+            GUI::bufAddStringP(PSTR("Off"));
+        } else {
+            GUI::bufAddFloat(hm->getTargetTemperature(), 3, 0);
+        }
+    }
+}
+#endif
+
 void __attribute__((weak)) startScreen(GUIAction action, void* data) {
     if (action == GUIAction::DRAW) {
         // Extruder output
@@ -1244,6 +1347,31 @@ void __attribute__((weak)) startScreen(GUIAction action, void* data) {
 
         Tool* tool = Tool::getActiveTool();
         GUI::bufClear();
+#ifdef DAVINCI_10
+        // 16 columns: "E:200/200 Z200.0"
+        if (tool->getToolType() == ToolTypes::EXTRUDER) {
+            GUI::bufAddStringP(PSTR("E:"));
+            bufAddCompactTemp(tool->getHeater());
+        }
+        GUI::bufAddStringP(PSTR(" Z"));
+        if (Motion1::isAxisHomed(Z_AXIS)) {
+            GUI::bufAddFloat(Motion1::getShowPosition(Z_AXIS), 3, 1);
+        } else if (refresh_counter & 1) {
+            GUI::bufAddStringP(PSTR("???.?"));
+        } else {
+            GUI::bufAddStringP(PSTR("     "));
+        }
+        printRow(0, GUI::buf);
+
+        // 16 columns: "B: 90/ 90 FR100%"
+        GUI::bufClear();
+        GUI::bufAddStringP(PSTR("B:"));
+        bufAddCompactTemp(heatedBeds[0]);
+        GUI::bufAddStringP(PSTR(" FR"));
+        GUI::bufAddInt(Printer::feedrateMultiply, 3);
+        GUI::bufAddChar('%');
+        printRow(1, GUI::buf);
+#else
         if (tool->getToolType() == ToolTypes::EXTRUDER) {
             GUI::bufAddChar('E');
             GUI::bufAddInt(tool->getToolId() + 1, 1);
@@ -1306,6 +1434,7 @@ void __attribute__((weak)) startScreen(GUIAction action, void* data) {
         GUI::bufAddInt(Printer::feedrateMultiply, 3);
         GUI::bufAddChar('%');
         printRow(1, GUI::buf);
+#endif
 
         // 3rd line is depending on state
         GUI::bufClear();
@@ -1465,7 +1594,7 @@ void __attribute__((weak)) warningScreen(GUIAction action, void* data) {
         printRow(0, GUI::buf);
         char* text = static_cast<char*>(data);
         int len = strlen(text);
-        if (len <= 20) {
+        if (len <= UI_COLS) {
             printRowCentered(1, text);
         } else {
             int row = 1;
@@ -1488,7 +1617,7 @@ void __attribute__((weak)) errorScreen(GUIAction action, void* data) {
         printRow(0, GUI::buf);
         char* text = static_cast<char*>(data);
         int len = strlen(text);
-        if (len <= 20) {
+        if (len <= UI_COLS) {
             printRowCentered(1, text);
         } else {
             int row = 1;
@@ -1513,7 +1642,7 @@ void __attribute__((weak)) infoScreen(GUIAction action, void* data) {
         printRow(0, GUI::buf);
         char* text = static_cast<char*>(data);
         int len = strlen(text);
-        if (len <= 20) {
+        if (len <= UI_COLS) {
             printRowCentered(1, text);
         } else {
             int row = 1;
@@ -1539,7 +1668,7 @@ void __attribute__((weak)) warningScreenP(GUIAction action, void* data) {
         GUI::bufClear();
         GUI::bufAddStringP((const char*)data);
         int len = strlen(static_cast<char*>(GUI::buf));
-        if (len <= 20) {
+        if (len <= UI_COLS) {
             printRowCentered(1, GUI::buf);
         } else {
             int row = 1;
@@ -1561,7 +1690,7 @@ void __attribute__((weak)) errorScreenP(GUIAction action, void* data) {
         GUI::bufClear();
         GUI::bufAddStringP((const char*)data);
         int len = strlen(static_cast<char*>(GUI::buf));
-        if (len <= 20) {
+        if (len <= UI_COLS) {
             printRowCentered(1, GUI::buf);
         } else {
             int row = 1;
@@ -1585,7 +1714,7 @@ void __attribute__((weak)) infoScreenP(GUIAction action, void* data) {
         GUI::bufClear();
         GUI::bufAddStringP((const char*)data);
         int len = strlen(static_cast<char*>(GUI::buf));
-        if (len <= 20) {
+        if (len <= UI_COLS) {
             printRowCentered(1, GUI::buf);
         } else {
             int row = 1;
