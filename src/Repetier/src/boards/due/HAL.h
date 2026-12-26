@@ -435,6 +435,12 @@ public:
 #if EEPROM_AVAILABLE == EEPROM_SDCARD || EEPROM_AVAILABLE == EEPROM_FLASH
     static void syncEEPROM(); // store to disk if changed
     static void importEEPROM();
+#ifdef DAVINCI_10
+    static void detachEEPROM();
+    static bool saveEEPROM();
+    static bool validEEPROM(const char* data);
+    static void markEEPROMDirty();
+#endif
 #endif
 
     static inline void eprSetByte(unsigned int pos, uint8_t value) {

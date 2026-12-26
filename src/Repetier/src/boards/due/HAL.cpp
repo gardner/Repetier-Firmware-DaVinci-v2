@@ -618,6 +618,7 @@ void HAL::importEEPROM() {
 #error EEPROM using sd card requires SDCARDSUPPORT
 #endif
 
+#ifndef DAVINCI_10 // The da Vinci uses boot-only import and checked saves in davinci/settings.cpp.
 millis_t eprSyncTime = 0ul; // in sync
 sd_file_t eepromFile;
 void HAL::syncEEPROM() {                                     // store to disk if changed
@@ -655,6 +656,7 @@ void HAL::importEEPROM() {
     }
 }
 
+#endif // !DAVINCI_10
 #endif
 
 // Print apparent cause of start/restart
@@ -1395,6 +1397,8 @@ void HAL::eprBurnValue(unsigned int pos, int size, union eeval_t newvalue) {
     }
     i2cStop();                                 // signal end of transaction
     delayMilliseconds(EEPROM_PAGE_WRITE_TIME); // wait for page write to complete
+#elif defined(DAVINCI_10)
+    markEEPROMDirty();
 #elif EEPROM_AVAILABLE == EEPROM_SDCARD || EEPROM_AVAILABLE == EEPROM_FLASH
     if (pos >= EEPROM::reservedEnd) {
         eprSyncTime = 1UL; // enforce fast write to finish before power is lost

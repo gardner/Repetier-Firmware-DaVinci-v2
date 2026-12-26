@@ -73,6 +73,9 @@ void EEPROM::markChanged() {
 
 void EEPROM::update(GCode* com) {
     if (com->hasT() && com->hasP()) {
+        // Do not reuse a previous command's union value on incomplete M206.
+        if (com->T > 3 || (com->T == 3 ? !com->hasX() : !com->hasS()))
+            return;
         storePos = com->P;
         mode = EEPROMMode::SET_VAR;
         switch (com->T) {

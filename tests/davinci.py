@@ -58,11 +58,11 @@ class DaVinci(unittest.TestCase):
         for name in (
             "__aeabi_atexit", "delay", "TimeTick_Configure", "trng_enable",
             "trng_read_output_data", "usb_task_init", "_ZN3HAL10setupTimerEv",
-            "_ZN3HAL11analogStartEv", "_ZN9UARTClass20setInterruptPriorityEm",
+            "_ZN9UARTClass20setInterruptPriorityEm",
             "_ZN17RepetierSerialUSB5beginEl", "_ZN3HAL17delayMillisecondsEj",
             "_ZN7Printer16playDefaultSoundE13DefaultSounds",
             "_ZN8Commands15checkFreeMemoryEv", "_ZN8Commands18writeLowestFreeRAMEv",
-            "_ZN3HAL7spiInitEv", "_ZN6SDCard13printCardInfoEb",
+            "_ZN6SDCard13printCardInfoEb",
         ):
             if name in self.symbol:
                 self.stub(name)
@@ -140,7 +140,6 @@ class DaVinci(unittest.TestCase):
         self.heat(bed=True, adc=0)
 
     def mount(self):
-        self.stub("_ZN3HAL12importEEPROMEv")
         self.write(INPUT, 7 << 26)
         self.call("_ZN6SDCard5mountEb", "sd", 1)
         self.assertEqual(self.read(MENU_MODE, fmt="H") & MOUNTED, MOUNTED, self.card.reads)
@@ -324,6 +323,153 @@ class DaVinci(unittest.TestCase):
         self.assertGreaterEqual(slow, 100, (slow, fast))
         self.assertGreaterEqual(fast, 11, (slow, fast))
         self.assertLess(fast, slow)
+
+
+    def snapshot(self):
+        return self.cpu.mem_read(self.addr("_ZN3HAL13virtualEepromE"), 4096)
+
+    def record(self, x=82.0):
+        data = self.snapshot()
+        struct.pack_into("<f", data, self.read("_ZN7Motion18eprStartE"), x)
+        return self.checksum(data)
+
+    def checksum(self, data):
+        end = self.read("_ZN6EEPROM11reservedEndE")
+        data[1] = (sum(data[:end]) - data[1]) & 255
+        return data
+
+    def settings_io(self, data=None):
+        self.data = data
+        self.writes = []
+        self.paths = []
+        self.short = False
+        self.close_ok = True
+
+        def open_file(file, path, flags):
+            self.paths.append(bytes(self.cpu.mem_read(path, 24)).split(b"\0")[0])
+            self.write(file, file, 56)  # FsBaseFile::m_fFile in this SAM build
+            return 1
+
+        def read_file(file, buf, length):
+            value = self.data[:length]
+            self.cpu.mem_write(buf, bytes(value))
+            return len(value)
+
+        def write_file(file, buf, length):
+            self.writes.append(bytes(self.cpu.mem_read(buf, length)))
+            return length - int(self.short)
+
+        self.stub("_ZN10FsBaseFile4openEPKci", open_file)
+        self.stub("_ZN7FatFile4readEPvj", read_file)
+        self.stub("_ZN7FatFile5writeEPKvj", write_file)
+        self.stub("_ZN10FsBaseFile5closeEv", lambda *_: self.close_ok)
+
+    def test_invalid_files_cannot_change_calibration(self):
+        self.mount()
+        original = self.snapshot()
+        valid = self.record()
+        self.settings_io()
+        corrupted = valid.copy()
+        corrupted[3] ^= 1
+        for data in (b"", valid[:140], valid + b"x", corrupted, self.record(0),
+                     self.record(float("inf")), self.record(float("nan"))):
+            with self.subTest(length=len(data)):
+                self.data = data
+                self.call("_ZN3HAL12importEEPROMEv")
+                self.assertTrue(self.snapshot() == original)
+                self.assertEqual(self.read("_ZN7Motion110resolutionE", fmt="f"), 80)
+        self.now += 20000
+        self.call("_ZN3HAL10syncEEPROMEv")
+        self.assertFalse(self.writes)
+
+    def test_valid_settings_need_init_and_use_separate_file(self):
+        self.mount()
+        self.settings_io(self.record())
+        self.call("_ZN3HAL12importEEPROMEv")
+        self.assertEqual(self.paths, [b"/davinci2.bin"])
+        self.assertEqual(self.read("_ZN7Motion110resolutionE", fmt="f"), 80)
+        self.call("_ZN6EEPROM4initEv")
+        self.assertEqual(self.read("_ZN7Motion110resolutionE", fmt="f"), 82)
+
+    def test_failed_save_retries_with_backoff(self):
+        self.mount()
+        self.settings_io()
+        self.short = True
+        self.call("_Z9MCode_500P5GCode")
+        self.assertEqual(len(self.writes), 1)
+        self.short = False
+        self.close_ok = False
+        for tick, count in [(14000, 1), (17000, 2), (18000, 2), (34000, 3), (55000, 3)]:
+            self.now = tick
+            if tick == 34000:
+                self.close_ok = True
+            self.call("_ZN3HAL10syncEEPROMEv")
+            self.assertEqual(len(self.writes), count)
+        self.assertEqual(self.paths, [b"/davinci2.bin"] * 3)
+        self.assertEqual(self.writes[-1], self.snapshot())
+
+    def test_card_change_suspends_writes(self):
+        self.mount()
+        self.settings_io()
+        self.close_ok = False
+        self.call("_Z9MCode_500P5GCode")
+        self.assertEqual(len(self.writes), 1)
+        self.call("_ZN6SDCard7unmountEb", "sd", 0)
+        self.mount()
+        self.now += 20000
+        self.call("_ZN3HAL10syncEEPROMEv")
+        self.assertEqual(len(self.writes), 1)
+
+
+    def test_read_calibration_via_fat16(self):
+        data = self.record()
+        fat = bytearray(512)
+        struct.pack_into("<10H", fat, 0, 0xfff8, 0xffff, *range(3, 10), 0xffff)
+        self.card.sectors[2] = self.card.sectors[66] = fat
+        root = self.card.sectors[130] = bytearray(512)
+        root[:11] = b"DAVINCI2BIN"
+        struct.pack_into("<HI", root, 26, 2, len(data))
+        for i in range(8):
+            self.card.sectors[162 + i] = data[i*512:i*512+512]
+        self.mount()
+        self.assertNotIn(130, self.card.reads)
+        self.call("_ZN3HAL12importEEPROMEv")
+        self.call("_ZN6EEPROM4initEv")
+        self.assertEqual(self.read("_ZN7Motion110resolutionE", fmt="f"), 82)
+        self.assertIn(169, self.card.reads)
+
+    def test_lcd_save(self):
+        self.mount()
+        self.settings_io()
+        self.call("_Z12directAction9GUIActionPv", 4, 10)
+        self.assertEqual(self.writes, [self.snapshot()])
+
+    def test_explicit_save_without_sd(self):
+        self.assertFalse(self.call("_ZN3HAL10saveEEPROMEv"))
+
+    def test_endstops_independent_active_high(self):
+        for addr, bit, axis in [(0x400E143C, 7, "X"), (INPUT, 1, "Y"), (0x400E103C, 9, "Z")]:
+            self.write(addr, 1 << bit)
+            self.call("_Z14updateEndstopsv")
+            for other in "XYZ":
+                self.assertEqual(self.read(f"endstop{other}Min", 8), int(axis == other))
+            self.write(addr, 0)
+        self.call("_Z14updateEndstopsv")
+        self.assertFalse(any(self.read(f"endstop{axis}Min", 8) for axis in "XYZ"))
+
+    def test_adc_and_thermistor_tables(self):
+        # Simulate the two end-of-conversion flags and run the PWM timer ISR.
+        self.write(0x400C0030, 3 << 13)
+        self.write(0x400C0084, 2673)
+        self.write(0x400C0088, 3722)
+        for _ in range(34):
+            self.call("TC1_Handler")
+        self.assertEqual(self.read("IOAnalogExt1", 20), 2673)
+        self.assertEqual(self.read("IOAnalogBed1", 20), 3722)
+        self.now += 100
+        for name, expected in (("HeaterExtruder1", 30), ("HeatedBed1", 20)):
+            self.call("_ZN11HeatManager6updateEv", name)
+            self.assertEqual(self.read(name, 12, "f"), expected)
 
 
 class Card:

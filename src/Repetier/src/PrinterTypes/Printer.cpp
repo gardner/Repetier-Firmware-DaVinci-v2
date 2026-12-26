@@ -690,6 +690,11 @@ void Printer::setup() {
 #else
 #if SDSUPPORT // Try mounting the SDCard first in case it has an eeprom file.
     sd.mount(true);
+#ifdef DAVINCI_10
+    // All dynamic EEPROM offsets have been allocated. A later mount must
+    // never change the calibration of a running printer.
+    HAL::importEEPROM();
+#endif
 #endif
 #endif
 

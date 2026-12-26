@@ -2190,7 +2190,7 @@ void Motion1::eepromHandle(bool firstImport) {
         }
 #endif
         EEPROM::handleFloat(eprStart + p + EPR_M1_ENDSTOP_DISTANCE, PSTR("endstop distance after homing [mm]"), 3, homeEndstopDistance[i]);
-        p += EPR_M1_ENDSTOP_DISTANCE + 4;
+        p += EPR_M1_AXIS_STRIDE;
         motors[i]->eepromHandle();
     }
     EEPROM::removePrefix();

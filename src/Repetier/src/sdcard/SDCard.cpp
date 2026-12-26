@@ -41,7 +41,7 @@ SPIClass CREATE_SPI2(SPI2_MOSI_PIN, SPI2_MISO_PIN, SPI2_SCK_PIN);
 
 #if NEW_FILE_HANDLING == 0
 
-#if defined(EEPROM_AVAILABLE) && EEPROM_AVAILABLE == EEPROM_SDCARD
+#if !defined(DAVINCI_10) && defined(EEPROM_AVAILABLE) && EEPROM_AVAILABLE == EEPROM_SDCARD
 extern sd_file_t eepromFile; // eepromFile has to always be closed on unmounts.
                              // otherwise it'll cause a freeze when we try opening
                              // it again with a new sdcard of a different type.
@@ -167,7 +167,7 @@ void SDCard::mount(const bool manual) {
     }
 
     Printer::setMenuMode(MENU_MODE_SD_MOUNTED, true);
-#if defined(EEPROM_AVAILABLE) && EEPROM_AVAILABLE == EEPROM_SDCARD
+#if !defined(DAVINCI_10) && defined(EEPROM_AVAILABLE) && EEPROM_AVAILABLE == EEPROM_SDCARD
     HAL::importEEPROM();
 #endif
 #endif
@@ -283,7 +283,9 @@ void SDCard::unmount(const bool manual) {
     }
     Com::printFLN(PSTR("SD card removed")); // Needed for hosts
 
-#if defined(EEPROM_AVAILABLE) && EEPROM_AVAILABLE == EEPROM_SDCARD
+#ifdef DAVINCI_10
+    HAL::detachEEPROM();
+#elif defined(EEPROM_AVAILABLE) && EEPROM_AVAILABLE == EEPROM_SDCARD
     eepromFile.close();
 #endif
 
@@ -993,7 +995,7 @@ void SDCard::deleteFile(const char* filename) {
         return;
     }
 
-#if EEPROM_AVAILABLE == EEPROM_SDCARD // allow deleting eeprom.bin, but make sure we close the handler too.
+#if !defined(DAVINCI_10) && EEPROM_AVAILABLE == EEPROM_SDCARD // allow deleting eeprom.bin, but make sure we close the handler too.
     if (eepromFile.isOpen() && !strcmp(filename, getFN(eepromFile))) {
         eepromFile.remove();
         Com::printFLN(Com::tFileDeleted);

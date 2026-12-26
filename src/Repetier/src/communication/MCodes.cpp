@@ -1521,6 +1521,10 @@ void __attribute__((weak)) MCode_460(GCode* com) {
 void __attribute__((weak)) MCode_500(GCode* com) {
 #if EEPROM_MODE != 0
     EEPROM::storeDataIntoEEPROM(false);
+#ifdef DAVINCI_10
+    if (!HAL::saveEEPROM())
+        return;
+#endif
     Com::printInfoFLN(Com::tConfigStoredEEPROM);
 #else
     Com::printErrorFLN(Com::tNoEEPROMSupport);

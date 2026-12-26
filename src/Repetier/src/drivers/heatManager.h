@@ -151,6 +151,7 @@ public:
             decoupleMode = DecoupleMode::NO_HEATING;
         }
     }
+    uint16_t settingsOffset() const { return eepromPos; }
     inline uint8_t getMaxPWM() { return maxPWM; }
     inline void setMaxPWM(uint8_t m) { maxPWM = m; }
     virtual float getP() { return 0; }
