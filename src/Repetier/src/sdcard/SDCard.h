@@ -161,6 +161,9 @@ private:
     size_t mountRetries;
     millis_t mountDebounceTimeMS;
     bool printingSilent; // Will not report when starting or finishing printing
+    float pausePosition[NUM_AXES];
+    float pauseFeedrate;
+    bool hasPausePosition;
 };
 
 extern SDCard sd;

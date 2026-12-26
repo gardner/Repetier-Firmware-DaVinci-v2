@@ -63,7 +63,10 @@ SDCard::SDCard()
     , writtenBytes(0ul)
     , mountRetries(0ul)
     , mountDebounceTimeMS(0ul)
-    , printingSilent(true) {
+    , printingSilent(true)
+    , pausePosition { 0.0f }
+    , pauseFeedrate(0.0f)
+    , hasPausePosition(false) {
 }
 
 void SDCard::automount() {
@@ -292,6 +295,7 @@ void SDCard::unmount(const bool manual) {
 
     selectedFile.close();
     writeFailed = false;
+    hasPausePosition = false;
 
     GUI::cwd[0u] = '/';
     GUI::cwd[1u] = '\0';
@@ -540,7 +544,12 @@ void SDCard::printFullyPaused() {
         Commands::waitUntilEndOfAllBuffers();
         if (state != SDState::SD_PRINTING || Printer::failedMode)
             return;
-        Motion1::pushToMemory();
+        // Keep SD pause state isolated from the G-code M401/M402 stack.
+        FOR_ALL_AXES(i) {
+            pausePosition[i] = Motion1::currentPosition[i];
+        }
+        pauseFeedrate = Printer::feedrate;
+        hasPausePosition = true;
         Printer::moveToReal(IGNORE_COORDINATE, IGNORE_COORDINATE, IGNORE_COORDINATE,
                             Motion1::currentPosition[E_AXIS] - RETRACT_ON_PAUSE,
                             Motion1::maxFeedrate[E_AXIS] / 2.0f);
@@ -576,7 +585,12 @@ void SDCard::continuePrint() {
             GCode::executeFString(PSTR(PAUSE_END_COMMANDS));
             // Com::printFLN(PSTR("After M601"));
             float pos[NUM_AXES];
-            if (Motion1::popFromMemory(pos)) {
+            if (hasPausePosition) {
+                FOR_ALL_AXES(i) {
+                    pos[i] = pausePosition[i];
+                }
+                Printer::feedrate = pauseFeedrate;
+                hasPausePosition = false;
                 float z = pos[Z_AXIS];
                 float e = pos[E_AXIS];
                 pos[Z_AXIS] = IGNORE_COORDINATE;
@@ -624,6 +638,7 @@ void SDCard::abortPrint() {
     Motion1::emergencyStop();
     scheduledPause = SDScheduledPause::NO_PAUSE;
     scheduledStop = false;
+    hasPausePosition = false;
     if (GCodeSource::activeSource == &sdSource) {
         GCode::commandsReceivingWritePosition = 0;
         GCode::commentDetected = false;
@@ -644,6 +659,7 @@ void SDCard::stopPrint(const bool silent) {
     }
     scheduledStop = true;
     scheduledPause = SDScheduledPause::NO_PAUSE;
+    hasPausePosition = false;
     state = SDState::SD_MOUNTED;
     Printer::setMenuMode(MENU_MODE_SD_PRINTING + MENU_MODE_PAUSED, false);
     Printer::setPrinting(false);
@@ -997,6 +1013,7 @@ void SDCard::finishPrint() {
     }
     GCodeSource::removeSource(&sdSource);
     selectedFile.close();
+    hasPausePosition = false;
     sd.state = SDState::SD_MOUNTED;
     Printer::setPrinting(false);
     Printer::setMenuMode(MENU_MODE_SD_PRINTING, false);

@@ -1631,7 +1631,6 @@ void Motion1Buffer::unblock() {
 void Motion1::moveToParkPosition() {
 #if PARK_POSITION_Z_UP_FIRST != 0
     if (Motion1::parkPosition[Z_AXIS] > 0 && isAxisHomed(Z_AXIS)) {
-        Motion1::moveByPrinter(Motion1::tmpPosition, Motion1::moveFeedrate[Z_AXIS], false);
         setTmpPositionXYZ(IGNORE_COORDINATE, IGNORE_COORDINATE, RMath::min(maxPos[Z_AXIS], parkPosition[Z_AXIS] + currentPosition[Z_AXIS]));
         moveByOfficial(tmpPosition, Motion1::moveFeedrate[Z_AXIS], false);
     }
@@ -1642,7 +1641,6 @@ void Motion1::moveToParkPosition() {
     }
 #if PARK_POSITION_Z_UP_FIRST == 0
     if (Motion1::parkPosition[Z_AXIS] > 0 && isAxisHomed(Z_AXIS)) {
-        Motion1::moveByPrinter(Motion1::tmpPosition, Motion1::moveFeedrate[Z_AXIS], false);
         setTmpPositionXYZ(IGNORE_COORDINATE, IGNORE_COORDINATE, RMath::min(maxPos[Z_AXIS], parkPosition[Z_AXIS] + currentPosition[Z_AXIS]));
         moveByOfficial(tmpPosition, Motion1::moveFeedrate[Z_AXIS], false);
     }
@@ -1770,7 +1768,7 @@ void Motion1::homeAxes(fast8_t axes) {
                     if (i == Z_AXIS && ZProbe != nullptr && homeDir[Z_AXIS] < 0) {
                         ZProbeHandler::deactivate(); // activates tool offsets
                     }
-                    GCode::fatalError(PSTR("Homing failed"));
+                    GCode::fatalError(PSTR("Homing failed"), FATAL_FLAG_HEATER | FATAL_FLAG_MOTORS);
                     return;
                 }
 #else
@@ -2103,11 +2101,13 @@ BEFORE_SIMPLE_HOME
 #ifdef DEBUG_MOVES
         reportPosition(PSTR("simpleHome C"), true);
 #endif
+        currentPosition[axis] = curPos;
+        updatePositionsFromCurrent();
+        Motion2::setMotorPositionFromTransformed();
+        setAxisHomed(axis, true);
+    } else {
+        setAxisHomed(axis, false);
     }
-    currentPosition[axis] = curPos;
-    updatePositionsFromCurrent();
-    Motion2::setMotorPositionFromTransformed();
-    setAxisHomed(axis, true);
     Motion1::axesTriggered = 0;
 #ifdef DEBUG_MOVES
     reportPosition(PSTR("simpleHome"), true);

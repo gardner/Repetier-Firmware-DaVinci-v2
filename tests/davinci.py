@@ -1123,6 +1123,109 @@ class DaVinci(unittest.TestCase):
         self.call("_ZN6SDCard17printFullyStoppedEv", "sd")
         self.assertFalse(parks)
 
+    def test_failed_homing_stops_without_extra_z_lift(self):
+        for axis, cmd in ((0, "G28 X0"), (1, "G28 Y0"), (2, "G28 Z0")):
+            with self.subTest(cmd=cmd):
+                self.setUp()
+                self.heat()
+                self.stub("_ZN3GUI6updateEv")
+                moves = []
+                self.stub(
+                    "_ZN7Motion122moveRelativeByOfficialEPffb",
+                    lambda p, *_: (
+                        moves.append(struct.unpack("<4f", self.cpu.mem_read(p, 16))),
+                        1,
+                    )[1],
+                )
+                self.stub("_ZN7Motion117waitForEndOfMovesEv")
+                self.stub("_ZN8Commands22waitUntilEndOfAllMovesEv")
+                self.gcode(cmd)
+                self.assertEqual(len(moves), 1, moves)
+                self.assertLess(moves[0][axis], 0)
+                self.assertTrue(self.read("_ZN7Printer10failedModeE", fmt="B"))
+                self.assertEqual(self.read("_ZN7Motion19axesHomedE"), 0)
+                self.assertEqual(self.read("PWMExtruder1", 4), 0)
+
+    def test_park_position_does_not_issue_spurious_printer_move(self):
+        self.write("_ZN7Motion19axesHomedE", 7)
+        self.cpu.mem_write(
+            self.addr("_ZN7Motion111tmpPositionE"),
+            struct.pack("<4f", 77.0, 88.0, 99.0, 0.0),
+        )
+        official, printer = [], []
+        self.stub(
+            "_ZN7Motion114moveByOfficialEPffb",
+            lambda p, *_: (
+                official.append(struct.unpack("<4f", self.cpu.mem_read(p, 16))),
+                1,
+            )[1],
+        )
+        self.stub(
+            "_ZN7Motion113moveByPrinterEPffb",
+            lambda p, *_: (
+                printer.append(struct.unpack("<4f", self.cpu.mem_read(p, 16))),
+                1,
+            )[1],
+        )
+        self.call("_ZN7Motion118moveToParkPositionEv")
+        self.assertFalse(printer, printer)
+        self.assertEqual(len(official), 2, official)
+        self.assertEqual(official[0][:2], (0.0, 200.0))
+        self.assertEqual(official[1][2], 5.0)
+
+    def test_m402_on_empty_memory_stack_does_not_move(self):
+        self.write("_ZN7Motion19axesHomedE", 7)
+        self.gcode("G1 X25 Y20 Z4 F1000")
+        moves = []
+        self.stub(
+            "_ZN7Motion114moveByOfficialEPffb",
+            lambda p, *_: (
+                moves.append(struct.unpack("<4f", self.cpu.mem_read(p, 16))),
+                1,
+            )[1],
+        )
+        self.gcode("M402")
+        self.assertFalse(moves, moves)
+
+    def test_sd_pause_resume_and_stop_are_isolated_from_m401_stack(self):
+        self.job()
+        self.stub("_ZN3GUI6updateEv")
+        self.write("_ZN7Motion19axesHomedE", 7)
+        moves = []
+        self.stub(
+            "_ZN7Motion114moveByOfficialEPffb",
+            lambda p, *_: (
+                moves.append(struct.unpack("<4f", self.cpu.mem_read(p, 16))),
+                1,
+            )[1],
+        )
+        self.stub("_ZN7Motion113moveByPrinterEPffb", lambda *_: 1)
+        for sym in (
+            "_ZN7Printer10moveToRealEfffffb",
+            "_ZN8Commands24waitUntilEndOfAllBuffersEv",
+            "_ZN8Commands22waitUntilEndOfAllMovesEv",
+            "_ZN7Motion117waitForEndOfMovesEv",
+        ):
+            self.stub(sym)
+        # Fill the 2-entry M401 stack before pausing.
+        for x in (0.0, 10.0):
+            self.write("_ZN7Motion115currentPositionE", x, fmt="f")
+            self.gcode("M401")
+        self.write("_ZN7Motion115currentPositionE", 110.0, fmt="f")
+        self.call("_ZN6SDCard10pausePrintEb", "sd", 1)
+        self.call("_ZN6SDCard16printFullyPausedEv", "sd")
+        self.assertEqual(self.read("_ZN7Motion19memoryPosE"), 2)
+        moves.clear()
+        self.call("_ZN6SDCard13continuePrintEv", "sd")
+        self.assertEqual(self.read("_ZN7Motion19memoryPosE"), 2)
+        self.assertEqual(moves[0][0], 110.0)
+        # Pausing and then stopping must not leak a memory stack slot.
+        self.call("_ZN6SDCard10pausePrintEb", "sd", 1)
+        self.call("_ZN6SDCard16printFullyPausedEv", "sd")
+        self.call("_ZN6SDCard9stopPrintEb", "sd", 0)
+        self.call("_ZN6SDCard17printFullyStoppedEv", "sd")
+        self.assertEqual(self.read("_ZN7Motion19memoryPosE"), 2)
+
 
 class Card:
     """Reply to SdFat initialization and reads of a FAT16 volume."""

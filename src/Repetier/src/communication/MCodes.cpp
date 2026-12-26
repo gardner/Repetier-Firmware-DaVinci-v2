@@ -1488,8 +1488,9 @@ void __attribute__((weak)) MCode_401(GCode* com) {
 }
 
 void __attribute__((weak)) MCode_402(GCode* com) {
-    Motion1::popFromMemory();
-    Motion1::moveByOfficial(Motion1::tmpPosition, Printer::feedrate, false);
+    if (Motion1::popFromMemory()) {
+        Motion1::moveByOfficial(Motion1::tmpPosition, Printer::feedrate, false);
+    }
     // Printer::GoToMemoryPosition(com->hasX(), com->hasY(), com->hasZ(), com->hasE(), (com->hasF() ? com->F : Printer::feedrate));
 }
 
