@@ -159,7 +159,7 @@ void HeatManager::setTargetTemperature(float temp) {
         // temperature would otherwise count as a successful temperature rise.
         setCurrentTemperature(input->get());
         if (decoupleMode == DecoupleMode::FAST_RISING &&
-            temp > currentTemperature + 0.5f * decoupleVariance) {
+            temp > currentTemperature + 2.0f) {
             // Repeated setpoints during warmup must not restart the timeout.
             targetTemperature = temp;
             return;
@@ -176,9 +176,16 @@ void HeatManager::setTargetTemperature(float temp) {
     if (temp <= getOffTemperature()) {
         output->set(0);
         decoupleMode = DecoupleMode::NO_HEATING;
+#ifdef DAVINCI_10
+    } else if (fabs(temp - currentTemperature) <= 2.0f) {
+        decoupleMode = DecoupleMode::HOLDING;
+        lastDecoupleTest = HAL::timeInMilliseconds();
+        lastDecoupleTemp = currentTemperature;
+#else
     } else if (fabs(temp - currentTemperature) < 0.5 * decoupleVariance) {
         decoupleMode = DecoupleMode::HOLDING;
         lastDecoupleTest = HAL::timeInMilliseconds();
+#endif
     } else if (temp < currentTemperature) {
         decoupleMode = DecoupleMode::COOLING;
         lastDecoupleTest = HAL::timeInMilliseconds();
@@ -305,8 +312,28 @@ void HeatManager::update() {
                 return;
             }
             lastDecoupleTemp = currentTemperature;
+            lastDecoupleTest = time;
         } else if (decoupleMode == DecoupleMode::HOLDING) {
-            if (fabs(tempError) > decoupleVariance) {
+            bool fault = fabs(tempError) > decoupleVariance;
+#ifdef DAVINCI_10
+            // Also catch a heater stuck below target inside decoupleVariance.
+            if (!fault) {
+                if (tempError <= 2.0f) {
+                    lastDecoupleTest = time;
+                    lastDecoupleTemp = currentTemperature;
+                } else if (time - lastDecoupleTest > decouplePeriod) {
+                    if (currentTemperature - 1.0f < lastDecoupleTemp) {
+                        fault = true;
+                    } else {
+                        lastDecoupleTest = time;
+                        lastDecoupleTemp = currentTemperature;
+                    }
+                }
+            }
+#else
+            lastDecoupleTest = time;
+#endif
+            if (fault) {
                 // Temperature left target range
                 Com::printErrorF(PSTR("The temperature for heater "));
                 printName();
@@ -323,10 +350,26 @@ void HeatManager::update() {
                 Printer::setAnyTempsensorDefect();
                 return;
             }
+        } else {
+            lastDecoupleTest = time;
         }
-        lastDecoupleTest = time;
     }
     // switch from cooling/fast rising only if we are already rising
+#ifdef DAVINCI_10
+    if ((decoupleMode == DecoupleMode::FAST_RISING || decoupleMode == DecoupleMode::COOLING) && fabs(tempError) <= 2.0f) {
+        if (decoupleMode == DecoupleMode::FAST_RISING) {
+            if (currentTemperature > startTemperature + 1.0) {
+                lastDecoupleTest = time;
+                lastDecoupleTemp = currentTemperature;
+                decoupleMode = DecoupleMode::HOLDING;
+            }
+        } else if (decoupleMode == DecoupleMode::COOLING) {
+            lastDecoupleTest = time;
+            lastDecoupleTemp = currentTemperature;
+            decoupleMode = DecoupleMode::HOLDING;
+        }
+    }
+#else
     if ((decoupleMode == DecoupleMode::FAST_RISING || decoupleMode == DecoupleMode::COOLING) && fabs(tempError) < decoupleVariance) {
         if (decoupleMode == DecoupleMode::FAST_RISING) {
             if (currentTemperature > startTemperature + 1.0) {
@@ -337,6 +380,7 @@ void HeatManager::update() {
             decoupleMode = DecoupleMode::HOLDING;
         }
     }
+#endif
 
     // Control heater
 
@@ -391,21 +435,23 @@ void HeatManager::waitForTargetTemperature() {
     bool oldReport = Printer::isAutoreportTemp();
     Printer::setAutoreportTemp(true);
     millis_t startTime = HAL::timeInMilliseconds();
-    millis_t waitUntil = 0;
+    millis_t hysteresisStart = 0;
+    bool inHysteresis = false;
     while (!Printer::breakLongCommand && !Printer::isAnyTempsensorDefect()) {
         Commands::checkForPeriodicalActions(true);
         GCode::keepAlive(FirmwareState::WaitHeater);
         millis_t time = HAL::timeInMilliseconds();
         float absDiff = fabs(targetTemperature - currentTemperature);
         if (hysteresisTemperature > 0) { // User wants temp. within a corridor
-            if (waitUntil == 0) {
+            if (!inHysteresis) {
                 if (absDiff <= hysteresisTemperature) {
-                    waitUntil = time + hysteresisTime;
+                    hysteresisStart = time;
+                    inHysteresis = true;
                 }
             } else {
                 if (absDiff > hysteresisTemperature) {
-                    waitUntil = 0;
-                } else if (waitUntil - time > 2000000000UL) {
+                    inHysteresis = false;
+                } else if (time - hysteresisStart >= hysteresisTime) {
                     break;
                 }
             }
@@ -414,7 +460,7 @@ void HeatManager::waitForTargetTemperature() {
                 break;
             }
         }
-        if (maxWait && startTime + maxWait - currentTemperature > 2000000000UL) {
+        if (maxWait && time - startTime >= maxWait) {
             GCode::fatalError(PSTR("Target temp. not reached within set time limit"));
 #if defined(PERMANENT_HEATER_ERRORS)
             GUI::stopUpdating = true;
@@ -627,6 +673,12 @@ int HeatManagerPID::eepromSizeLocal() {
 }
 
 void HeatManagerPID::setPID(float p, float i, float d) {
+#ifdef DAVINCI_10
+    if (!(p >= 0.0f && p <= 10000.0f && i >= 0.0f && i <= 10000.0f && d >= 0.0f && d <= 10000.0f)) {
+        Com::printErrorFLN(PSTR("Invalid PID values"));
+        return;
+    }
+#endif
     P = p;
     I = i;
     D = d;
@@ -899,9 +951,14 @@ void HeatManagerPID::autocalibrate(GCode* g) {
         if (cycles > maxCycles) {
             Com::printInfoFLN(Com::tAPIDFinished);
             if (storeValues) {
+#ifdef DAVINCI_10
+                setPID(Kp, Ki, Kd);
+#else
                 P = Kp;
                 I = Ki;
                 D = Kd;
+                updateDerived();
+#endif
                 Com::printInfoFLN(PSTR("New values stored until next reset. Send M500 to store permanently."));
             }
             setTargetTemperature(0);
@@ -1157,9 +1214,14 @@ void HeatManagerPeltierPID<flowPin, peltierType, minTemp>::autocalibrate(GCode* 
         if (cycles > maxCycles) {
             Com::printInfoFLN(Com::tAPIDFinished);
             if (storeValues) {
+#ifdef DAVINCI_10
+                setPID(Kp, Ki, Kd);
+#else
                 P = Kp;
                 I = Ki;
                 D = Kd;
+                updateDerived();
+#endif
                 Com::printInfoFLN(PSTR("New values stored until next reset. Send M500 to store permanently."));
             }
             setTargetTemperature(0);

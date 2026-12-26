@@ -138,6 +138,15 @@ class DaVinci(unittest.TestCase):
         )
         return cpu.reg_read(UC_ARM_REG_R0)
 
+    def gcode(self, line):
+        cmd, buf = 0x20086100, 0x20086200
+        self.cpu.mem_write(cmd, b"\0" * 128)
+        self.cpu.mem_write(buf, line.encode() + b"\0")
+        self.assertTrue(
+            self.call("_ZN5GCode10parseAsciiEPcb", cmd, buf, 0), f"parse failed: {line}"
+        )
+        self.call("_ZN8Commands12executeGCodeEP5GCode", cmd)
+
     def test_boot(self):
         self.assertEqual(
             [self.read("_ZN7Motion110resolutionE", 4 * i, "f") for i in range(4)],
@@ -288,7 +297,9 @@ class DaVinci(unittest.TestCase):
         )
         self.assertFalse(any(writes), writes)
 
-    def autotune(self, *, bed=False, samples=(), duration=22000, tick_ms=100):
+    def autotune(
+        self, *, bed=False, samples=(), duration=22000, tick_ms=100, store=False
+    ):
         # Keep the periodic handler live, including its heater update. Only
         # advance the clock and feed the simulated ADC at each pass.
         self.write("IOAnalogExt1", 2673, 20)  # 30 C
@@ -317,7 +328,7 @@ class DaVinci(unittest.TestCase):
         handler = self.addr("_ZN8Commands25checkForPeriodicalActionsEb") & ~1
         self.cpu.hook_add(UC_HOOK_CODE, tick, begin=handler, end=handler)
         command = 0x20086100
-        self.write(command, 1024 | 512, fmt="H")  # M303 S... T...
+        self.write(command, 1024 | 512 | (8 if store else 0), fmt="H")
         self.write(command, 90 if bed else 150, 32)
         self.write(command, int(bed), 100, "B")
         self.call("_Z9MCode_303P5GCode", command)
@@ -753,6 +764,107 @@ class DaVinci(unittest.TestCase):
         self.call("_ZN11HeatManager6updateEv", "HeaterExtruder1")
         self.assertEqual(self.read("PWMExtruder1", 4), 0)
         self.assertTrue(self.read("_ZN7Printer10failedModeE", fmt="B"))
+
+    def test_stalled_hotend_below_target_trips_fault(self):
+        # Rise into the PID control band (190 C for a 200 C target) then stall.
+        self.heat()
+        for step in range(1, 450):
+            self.now += 100
+            if step == 100:
+                self.write("IOAnalogExt1", 508, 20)  # 190 C
+            self.call("_ZN11HeatManager6updateEv", "HeaterExtruder1")
+            if self.read("_ZN7Printer10failedModeE", fmt="B"):
+                break
+        self.assertTrue(self.read("_ZN7Printer10failedModeE", fmt="B"))
+        self.assertEqual(self.read("PWMExtruder1", 4), 0)
+
+    def test_small_step_heat_stall_trips_fault(self):
+        # Starting 5 C below target must still require a temperature rise.
+        self.write("IOAnalogExt1", 421, 20)  # 200 C
+        self.gcode("M104 S205")
+        for _ in range(250):
+            self.now += 100
+            self.call("_ZN11HeatManager6updateEv", "HeaterExtruder1")
+            if self.read("_ZN7Printer10failedModeE", fmt="B"):
+                break
+        self.assertTrue(self.read("_ZN7Printer10failedModeE", fmt="B"))
+        self.assertEqual(self.read("PWMExtruder1", 4), 0)
+
+    def test_stalled_bed_below_target_trips_fault(self):
+        # Rise to ~85 C (within bed decouple variance of 10 K) then stall.
+        self.heat(bed=True)
+        for step in range(1, 650):
+            self.now += 1000
+            if step == 10:
+                self.write("IOAnalogBed1", 2596, 20)  # ~85 C
+            self.call("_ZN11HeatManager6updateEv", "HeatedBed1")
+            if self.read("_ZN7Printer10failedModeE", fmt="B"):
+                break
+        self.assertTrue(self.read("_ZN7Printer10failedModeE", fmt="B"))
+        self.assertEqual(self.read("PWMBed1", 4), 0)
+
+    def test_holding_heater_stays_active_near_target_and_trips_if_stuck_low(self):
+        self.heat()
+        self.write("IOAnalogExt1", 421, 20)  # reach 200 C target
+        for _ in range(300):
+            self.now += 100
+            self.call("_ZN11HeatManager6updateEv", "HeaterExtruder1")
+        self.assertFalse(self.read("_ZN7Printer10failedModeE", fmt="B"))
+        # Drop 10 C below target (still inside decoupleVariance=20) and stay stuck.
+        self.write("IOAnalogExt1", 508, 20)  # 190 C
+        for _ in range(250):
+            self.now += 100
+            self.call("_ZN11HeatManager6updateEv", "HeaterExtruder1")
+            if self.read("_ZN7Printer10failedModeE", fmt="B"):
+                break
+        self.assertTrue(self.read("_ZN7Printer10failedModeE", fmt="B"))
+        self.assertEqual(self.read("PWMExtruder1", 4), 0)
+
+    def test_wait_for_target_uses_elapsed_time(self):
+        offset = self.snapshot().index(struct.pack("<If", 20000, 20.0)) - 5
+        for start, reached_at, expect_fault in (
+            (1000, None, True),
+            (2100000000, 500, False),
+        ):
+            with self.subTest(start=start):
+                self.setUp()
+                self.stub("_ZN3GUI6updateEv")
+                self.stub("_ZN8Commands17printTemperaturesEv")
+                self.write("IOAnalogExt1", 2673, 20)
+                self.write("IOAnalogBed1", 3613, 20)
+                self.gcode(f"M206 T2 P{offset + 21} S2000")
+                self.now = start
+                elapsed = [0]
+
+                def tick(cpu, address, size, data):
+                    self.now += 100
+                    elapsed[0] = self.now - start
+                    if reached_at is not None and elapsed[0] >= reached_at:
+                        self.write("IOAnalogExt1", 421, 20)  # 200 C
+                    self.write("executePeriodical", 1, fmt="B")
+                    if elapsed[0] >= 5000:
+                        self.write("_ZN7Printer16breakLongCommandE", 1, fmt="B")
+
+                handler = self.addr("_ZN8Commands25checkForPeriodicalActionsEb") & ~1
+                self.cpu.hook_add(UC_HOOK_CODE, tick, begin=handler, end=handler)
+                self.gcode("M109 S200")
+                self.assertEqual(
+                    bool(self.read("_ZN7Printer10failedModeE", fmt="B")), expect_fault
+                )
+                if expect_fault:
+                    self.assertTrue(2000 <= elapsed[0] <= 2200, elapsed[0])
+                else:
+                    self.assertTrue(500 <= elapsed[0] <= 700, elapsed[0])
+
+    def test_autotune_store_updates_derived_gains(self):
+        samples = [(i * 6000, 871 if i % 2 else 1192) for i in range(1, 13)]
+        self.autotune(samples=samples, duration=80000, store=True)
+        i_gain = self.read("HeaterExtruder1", 120, "f")
+        d_gain = self.read("HeaterExtruder1", 124, "f")
+        ki = self.read("HeaterExtruder1", 144, "f")
+        kd = self.read("HeaterExtruder1", 148, "f")
+        self.assertAlmostEqual(ki, i_gain * 0.1, places=4)
+        self.assertAlmostEqual(kd, d_gain / 0.1, places=3)
 
     def test_no_heater_restart_while_failed(self):
         self.write("IOAnalogExt1", 2673, 20)
