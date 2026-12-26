@@ -116,9 +116,11 @@
         GUI::menuFloatP(action, PSTR("Max Accel. :"), name.getAcceleration(), 0, menuExtruderMaxAcceleration, &name, GUIPageType::FIXED_CONTENT); \
         GUI::menuFloatP(action, PSTR("Max Jerk   :"), name.getMaxYank(), 1, menuExtruderMaxYank, &name, GUIPageType::FIXED_CONTENT); \
         GUI::menuFloatP(action, PSTR("Diameter   :"), name.getDiameter(), 2, menuExtruderFilamentDiameter, &name, GUIPageType::FIXED_CONTENT); \
-        GUI::menuFloatP(action, PSTR("Offset X   :"), name.getOffsetX(), 2, menuToolOffsetX, &name, GUIPageType::FIXED_CONTENT); \
-        GUI::menuFloatP(action, PSTR("Offset Y   :"), name.getOffsetY(), 2, menuToolOffsetY, &name, GUIPageType::FIXED_CONTENT); \
-        GUI::menuFloatP(action, PSTR("Offset Z   :"), name.getOffsetZ(), 2, menuToolOffsetZ, &name, GUIPageType::FIXED_CONTENT); \
+        if (NUM_TOOLS > 1) { \
+            GUI::menuFloatP(action, PSTR("Offset X   :"), name.getOffsetX(), 2, menuToolOffsetX, &name, GUIPageType::FIXED_CONTENT); \
+            GUI::menuFloatP(action, PSTR("Offset Y   :"), name.getOffsetY(), 2, menuToolOffsetY, &name, GUIPageType::FIXED_CONTENT); \
+            GUI::menuFloatP(action, PSTR("Offset Z   :"), name.getOffsetZ(), 2, menuToolOffsetZ, &name, GUIPageType::FIXED_CONTENT); \
+        } \
         if (name.changeHandler) { \
             name.changeHandler->configMenu(action); \
         } \

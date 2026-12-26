@@ -146,7 +146,11 @@ void ToolChangeLink::deactivate(Tool* tool) {
 void __attribute__((weak)) menuToolOffsetXFine(GUIAction action, void* data) {
     Tool* ext = reinterpret_cast<Tool*>(data);
     DRAW_FLOAT_P(PSTR("Offset X (0.01mm):"), Com::tUnitMM, ext->getOffsetX(), 2);
+#ifdef DAVINCI_10
+    if (GUI::handleFloatValueAction(action, v, 0, 0, 0.01)) {
+#else
     if (GUI::handleFloatValueAction(action, v, 0, 100000, 0.01)) {
+#endif
         ext->setOffsetForAxis(X_AXIS, v);
         Tool::updateDerivedTools();
     }
@@ -159,7 +163,11 @@ void __attribute__((weak)) menuToolOffsetX(GUIAction action, void* data) {
         GUI::replace(menuToolOffsetXFine, data, GUIPageType::FIXED_CONTENT);
         return;
     }
+#ifdef DAVINCI_10
+    if (GUI::handleFloatValueAction(action, v, 0, 0, 1)) {
+#else
     if (GUI::handleFloatValueAction(action, v, 0, 100000, 1)) {
+#endif
         ext->setOffsetForAxis(X_AXIS, v);
         Tool::updateDerivedTools();
     }
@@ -168,7 +176,11 @@ void __attribute__((weak)) menuToolOffsetX(GUIAction action, void* data) {
 void __attribute__((weak)) menuToolOffsetYFine(GUIAction action, void* data) {
     Tool* ext = reinterpret_cast<Tool*>(data);
     DRAW_FLOAT_P(PSTR("Offset Y (0.01mm):"), Com::tUnitMM, ext->getOffsetY(), 2);
+#ifdef DAVINCI_10
+    if (GUI::handleFloatValueAction(action, v, 0, 0, 0.01)) {
+#else
     if (GUI::handleFloatValueAction(action, v, 0, 100000, 0.01)) {
+#endif
         ext->setOffsetForAxis(Y_AXIS, v);
         Tool::updateDerivedTools();
     }
@@ -181,7 +193,11 @@ void __attribute__((weak)) menuToolOffsetY(GUIAction action, void* data) {
         GUI::replace(menuToolOffsetYFine, data, GUIPageType::FIXED_CONTENT);
         return;
     }
+#ifdef DAVINCI_10
+    if (GUI::handleFloatValueAction(action, v, 0, 0, 1)) {
+#else
     if (GUI::handleFloatValueAction(action, v, 0, 100000, 1)) {
+#endif
         ext->setOffsetForAxis(Y_AXIS, v);
         Tool::updateDerivedTools();
     }
@@ -190,7 +206,11 @@ void __attribute__((weak)) menuToolOffsetY(GUIAction action, void* data) {
 void __attribute__((weak)) menuToolOffsetZFine(GUIAction action, void* data) {
     Tool* ext = reinterpret_cast<Tool*>(data);
     DRAW_FLOAT_P(PSTR("Offset Z (0.01mm):"), Com::tUnitMM, ext->getOffsetZ(), 2);
+#ifdef DAVINCI_10
+    if (GUI::handleFloatValueAction(action, v, 0, 0, 0.01)) {
+#else
     if (GUI::handleFloatValueAction(action, v, 0, 100000, 0.01)) {
+#endif
         ext->setOffsetForAxis(Z_AXIS, v);
         Tool::updateDerivedTools();
     }
@@ -203,7 +223,11 @@ void __attribute__((weak)) menuToolOffsetZ(GUIAction action, void* data) {
         GUI::replace(menuToolOffsetZFine, data, GUIPageType::FIXED_CONTENT);
         return;
     }
+#ifdef DAVINCI_10
+    if (GUI::handleFloatValueAction(action, v, 0, 0, 1)) {
+#else
     if (GUI::handleFloatValueAction(action, v, 0, 100000, 1)) {
+#endif
         ext->setOffsetForAxis(Z_AXIS, v);
         Tool::updateDerivedTools();
     }
@@ -212,7 +236,11 @@ void __attribute__((weak)) menuToolOffsetZ(GUIAction action, void* data) {
 void __attribute__((weak)) menuExtruderStepsPerMMFine(GUIAction action, void* data) {
     ToolExtruder* ext = reinterpret_cast<ToolExtruder*>(data);
     DRAW_FLOAT_P(PSTR("Resolution Fine:"), Com::tUnitStepsPerMM, ext->getResolution(), 2);
+#ifdef DAVINCI_10
+    if (GUI::handleFloatValueAction(action, v, DAVINCI_E_STEPS * 0.8f, DAVINCI_E_STEPS * 1.2f, 0.01f)) {
+#else
     if (GUI::handleFloatValueAction(action, v, 0.0f, 100000.0f, 0.01f)) {
+#endif
         ext->setResolution(v);
         Tool::updateDerivedTools();
     }
@@ -225,7 +253,11 @@ void __attribute__((weak)) menuExtruderStepsPerMM(GUIAction action, void* data) 
         GUI::replace(menuExtruderStepsPerMMFine, data, GUIPageType::FIXED_CONTENT);
         return;
     }
+#ifdef DAVINCI_10
+    if (GUI::handleFloatValueAction(action, v, DAVINCI_E_STEPS * 0.8f, DAVINCI_E_STEPS * 1.2f, 1.0f)) {
+#else
     if (GUI::handleFloatValueAction(action, v, 0.0f, 100000.0f, 1.0f)) {
+#endif
         ext->setResolution(v);
         Tool::updateDerivedTools();
     }
@@ -234,7 +266,11 @@ void __attribute__((weak)) menuExtruderStepsPerMM(GUIAction action, void* data) 
 void __attribute__((weak)) menuExtruderMaxSpeed(GUIAction action, void* data) {
     ToolExtruder* ext = reinterpret_cast<ToolExtruder*>(data);
     DRAW_FLOAT_P(PSTR("Max. Speed:"), Com::tUnitMMPS, ext->getMaxSpeed(), 0);
+#ifdef DAVINCI_10
+    if (GUI::handleFloatValueAction(action, v, 1, DAVINCI_E_MAX_SPEED, 1)) {
+#else
     if (GUI::handleFloatValueAction(action, v, 1, 1000, 1)) {
+#endif
         ext->setMaxSpeed(v);
         Tool::updateDerivedTools();
     }
@@ -243,7 +279,11 @@ void __attribute__((weak)) menuExtruderMaxSpeed(GUIAction action, void* data) {
 void __attribute__((weak)) menuExtruderMaxAcceleration(GUIAction action, void* data) {
     ToolExtruder* ext = reinterpret_cast<ToolExtruder*>(data);
     DRAW_FLOAT_P(PSTR("Max. Acceleration:"), Com::tUnitMMPS2, ext->getAcceleration(), 0);
+#ifdef DAVINCI_10
+    if (GUI::handleFloatValueAction(action, v, 50, DAVINCI_E_ACCELERATION, 50)) {
+#else
     if (GUI::handleFloatValueAction(action, v, 50, 20000, 50)) {
+#endif
         ext->setAcceleration(v);
         Tool::updateDerivedTools();
     }
@@ -252,7 +292,11 @@ void __attribute__((weak)) menuExtruderMaxAcceleration(GUIAction action, void* d
 void __attribute__((weak)) menuExtruderMaxYank(GUIAction action, void* data) {
     ToolExtruder* ext = reinterpret_cast<ToolExtruder*>(data);
     DRAW_FLOAT_P(PSTR("Max. Jerk"), Com::tUnitMMPS, ext->getMaxYank(), 1);
+#ifdef DAVINCI_10
+    if (GUI::handleFloatValueAction(action, v, 0.0f, DAVINCI_E_YANK, 0.1f)) {
+#else
     if (GUI::handleFloatValueAction(action, v, 0.1, 100, 0.1)) {
+#endif
         ext->setMaxYank(v);
         Tool::updateDerivedTools();
     }
@@ -261,7 +305,11 @@ void __attribute__((weak)) menuExtruderMaxYank(GUIAction action, void* data) {
 void __attribute__((weak)) menuExtruderFilamentDiameter(GUIAction action, void* data) {
     ToolExtruder* ext = reinterpret_cast<ToolExtruder*>(data);
     DRAW_FLOAT_P(PSTR("Fil. Diameter"), Com::tUnitMM, ext->getDiameter(), 2);
+#ifdef DAVINCI_10
+    if (GUI::handleFloatValueAction(action, v, DAVINCI_FILAMENT_DIAMETER * 0.8f, DAVINCI_FILAMENT_DIAMETER * 1.2f, 0.01f)) {
+#else
     if (GUI::handleFloatValueAction(action, v, 0.1, 100, 0.01)) {
+#endif
         ext->setDiameter(v);
         Tool::updateDerivedTools();
     }

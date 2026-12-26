@@ -440,6 +440,12 @@ public:
     static bool saveEEPROM();
     static bool validEEPROM(const char* data);
     static bool validCalibration(const char* data);
+    static bool validResolution(fast8_t axis, float value);
+    static bool validFeedrate(fast8_t axis, float value);
+    static bool validAcceleration(fast8_t axis, float value);
+    static bool validYank(fast8_t axis, float value);
+    static bool validFilamentDiameter(float value);
+    static bool validAdvance(float value);
     static void markEEPROMDirty();
 #endif
 #endif

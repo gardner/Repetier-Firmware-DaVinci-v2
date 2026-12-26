@@ -734,7 +734,11 @@ void menuSetDriveMin(GUIAction action, void* data) {
     HeatManagerPID* hm = reinterpret_cast<HeatManagerPID*>(data);
     float value = hm->getDriveMin();
     DRAW_FLOAT_P(PSTR("Min. I-Part:"), Com::tEmpty, value, 1);
+#ifdef DAVINCI_10
+    if (GUI::handleFloatValueAction(action, value, 0, hm->getDriveMax(), 0.1)) {
+#else
     if (GUI::handleFloatValueAction(action, value, -500, 500, 0.1)) {
+#endif
         hm->setDriveMin(value);
     }
 #endif
@@ -745,7 +749,11 @@ void menuSetDriveMax(GUIAction action, void* data) {
     HeatManagerPID* hm = reinterpret_cast<HeatManagerPID*>(data);
     float value = hm->getDriveMax();
     DRAW_FLOAT_P(PSTR("Max. I-Part:"), Com::tEmpty, value, 1);
+#ifdef DAVINCI_10
+    if (GUI::handleFloatValueAction(action, value, hm->getDriveMin(), 255, 0.1)) {
+#else
     if (GUI::handleFloatValueAction(action, value, -500, 500, 0.1)) {
+#endif
         hm->setDriveMax(value);
     }
 #endif

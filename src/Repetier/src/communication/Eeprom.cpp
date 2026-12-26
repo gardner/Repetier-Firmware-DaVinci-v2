@@ -71,6 +71,15 @@ void EEPROM::markChanged() {
 #endif
 }
 
+#ifdef DAVINCI_10
+static bool __attribute__((noinline)) validSettingsEdit(uint pos, const void* value, unsigned width) {
+    char candidate[EEPROM_BYTES];
+    memcpy(candidate, HAL::virtualEeprom, sizeof(candidate));
+    memcpy(candidate + pos, value, width);
+    return HAL::validCalibration(candidate);
+}
+#endif
+
 void EEPROM::update(GCode* com) {
     if (com->hasT() && com->hasP()) {
         // Do not reuse a previous command's union value on incomplete M206.
@@ -120,10 +129,7 @@ void EEPROM::update(GCode* com) {
         if (storePos >= reservedEnd || width > reservedEnd - storePos ||
             (com->T == 3 && !isfinite(storeVar.f)))
             return;
-        char candidate[EEPROM_BYTES];
-        memcpy(candidate, HAL::virtualEeprom, sizeof(candidate));
-        memcpy(candidate + storePos, &storeVar, width);
-        if (!HAL::validCalibration(candidate)) {
+        if (!validSettingsEdit(storePos, &storeVar, width)) {
             Com::printErrorFLN(PSTR("Invalid calibration"));
             return;
         }
@@ -208,6 +214,9 @@ void EEPROM::restoreEEPROMSettingsFromConfiguration() {
     LevelingCorrector::resetEeprom();
     Leveling::resetEeprom();
     GUI::resetEeprom();
+    Motion1::updateDerived();
+    PrinterType::updateDerived();
+    Tool::updateDerivedTools();
 
     initBaudrate();
     maxInactiveTime = MAX_INACTIVE_TIME * 1000ul;
@@ -216,8 +225,14 @@ void EEPROM::restoreEEPROMSettingsFromConfiguration() {
     markChanged();
 }
 
-void EEPROM::storeDataIntoEEPROM(uint8_t corrupted) {
+bool EEPROM::storeDataIntoEEPROM(uint8_t corrupted) {
 #if EEPROM_MODE != 0
+#ifdef DAVINCI_10
+    char previous[EEPROM_BYTES];
+    if (!corrupted) {
+        memcpy(previous, HAL::virtualEeprom, sizeof(previous));
+    }
+#endif
     if (corrupted) {
         restoreEEPROMSettingsFromConfiguration();
     }
@@ -230,11 +245,28 @@ void EEPROM::storeDataIntoEEPROM(uint8_t corrupted) {
     HAL::eprSetByte(EPR_VARIATION1, static_cast<uint8_t>(variation1)); // Make data change permanent
     HAL::eprSetByte(EPR_VARIATION2, static_cast<uint8_t>(variation2)); // Make data change permanent
     HAL::eprSetByte(EPR_INTEGRITY_BYTE, computeChecksum());
+#ifdef DAVINCI_10
+    if (!corrupted && !HAL::validEEPROM(HAL::virtualEeprom)) {
+        memcpy(HAL::virtualEeprom, previous, sizeof(previous));
+        HAL::detachEEPROM();
+        Com::printErrorFLN(PSTR("Invalid settings"));
+        GUI::setStatusP(PSTR("Invalid settings"), GUIStatusLevel::ERROR);
+        return false;
+    }
 #endif
+    changedTimer = 0;
+#endif
+    return true;
 }
 
 void EEPROM::readDataFromEEPROM() {
 #if EEPROM_MODE != 0
+#ifdef DAVINCI_10
+    if (!HAL::validEEPROM(HAL::virtualEeprom)) {
+        Com::printErrorFLN(PSTR("Invalid settings"));
+        return;
+    }
+#endif
     mode = EEPROMMode::READ;
     callHandle();
     uint8_t version = HAL::eprGetByte(EPR_VERSION); // This is the saved version. Don't copy data nor set it to older versions!

@@ -42,12 +42,12 @@ bool validExtruder(const char* data) {
             return false;
     }
     const char* e = tool + ToolExtruder1.Tool::eepromSize();
-    return between(field<float>(e, 0), DAVINCI_E_STEPS * 0.8f, DAVINCI_E_STEPS * 1.2f)
-           && between(field<float>(e, 4), 0, DAVINCI_E_YANK)
-           && between(field<float>(e, 8), 0.1f, DAVINCI_E_MAX_SPEED)
-           && between(field<float>(e, 12), 1, DAVINCI_E_ACCELERATION)
-           && between(field<float>(e, 16), 0, 1000) // planner scales advance by 0.001
-           && between(field<float>(e, 20), DAVINCI_FILAMENT_DIAMETER * 0.8f, DAVINCI_FILAMENT_DIAMETER * 1.2f);
+    return HAL::validResolution(E_AXIS, field<float>(e, 0))
+           && HAL::validYank(E_AXIS, field<float>(e, 4))
+           && HAL::validFeedrate(E_AXIS, field<float>(e, 8))
+           && HAL::validAcceleration(E_AXIS, field<float>(e, 12))
+           && HAL::validAdvance(field<float>(e, 16))
+           && HAL::validFilamentDiameter(field<float>(e, 20));
 }
 
 bool validRetraction(const char* motion) {
@@ -60,6 +60,69 @@ bool validRetraction(const char* motion) {
            && between(field<float>(motion, EPR_M1_RETRACT_UNDO_EXTRA_LONG_LENGTH), -RETRACTION_LONG_LENGTH, RETRACTION_LONG_LENGTH);
 }
 } // namespace
+
+bool HAL::validResolution(fast8_t axis, float value) {
+    switch (axis) {
+    case X_AXIS:
+    case Y_AXIS:
+        return between(value, XAXIS_STEPS_PER_MM * 0.8f, XAXIS_STEPS_PER_MM * 1.2f);
+    case Z_AXIS:
+        return between(value, ZAXIS_STEPS_PER_MM * 0.8f, ZAXIS_STEPS_PER_MM * 1.2f);
+    case E_AXIS:
+        return between(value, DAVINCI_E_STEPS * 0.8f, DAVINCI_E_STEPS * 1.2f);
+    default:
+        return false;
+    }
+}
+
+bool HAL::validFeedrate(fast8_t axis, float value) {
+    switch (axis) {
+    case X_AXIS:
+    case Y_AXIS:
+        return between(value, 0.1f, MAX_FEEDRATE_X);
+    case Z_AXIS:
+        return between(value, 0.1f, MAX_FEEDRATE_Z);
+    case E_AXIS:
+        return between(value, 0.1f, DAVINCI_E_MAX_SPEED);
+    default:
+        return false;
+    }
+}
+
+bool HAL::validAcceleration(fast8_t axis, float value) {
+    switch (axis) {
+    case X_AXIS:
+    case Y_AXIS:
+    case Z_AXIS:
+        return between(value, 1, 2000);
+    case E_AXIS:
+        return between(value, 1, DAVINCI_E_ACCELERATION);
+    default:
+        return false;
+    }
+}
+
+bool HAL::validYank(fast8_t axis, float value) {
+    switch (axis) {
+    case X_AXIS:
+    case Y_AXIS:
+        return between(value, 0, MAX_FEEDRATE_X);
+    case Z_AXIS:
+        return between(value, 0, MAX_FEEDRATE_Z);
+    case E_AXIS:
+        return between(value, 0, DAVINCI_E_YANK);
+    default:
+        return false;
+    }
+}
+
+bool HAL::validFilamentDiameter(float value) {
+    return between(value, DAVINCI_FILAMENT_DIAMETER * 0.8f, DAVINCI_FILAMENT_DIAMETER * 1.2f);
+}
+
+bool HAL::validAdvance(float value) {
+    return between(value, 0, 1000); // planner scales advance by 0.001
+}
 
 bool HAL::validEEPROM(const char* data) {
     const uint8_t* bytes = reinterpret_cast<const uint8_t*>(data);
@@ -95,15 +158,13 @@ bool HAL::validCalibration(const char* data) {
         const char* axis = motion + i * EPR_M1_AXIS_STRIDE;
         const float low = field<float>(axis, EPR_M1_MIN_POS);
         const float high = field<float>(axis, EPR_M1_MAX_POS);
-        const float steps = i == Z_AXIS ? ZAXIS_STEPS_PER_MM : XAXIS_STEPS_PER_MM;
-        const float speed = i == Z_AXIS ? MAX_FEEDRATE_Z : MAX_FEEDRATE_X;
-        if (!between(field<float>(axis, EPR_M1_RESOLUTION), steps * 0.8f, steps * 1.2f) ||
-            !between(field<float>(axis, EPR_M1_MAX_FEEDRATE), 0.1f, speed) ||
+        if (!validResolution(i, field<float>(axis, EPR_M1_RESOLUTION)) ||
+            !validFeedrate(i, field<float>(axis, EPR_M1_MAX_FEEDRATE)) ||
             !between(field<float>(axis, EPR_M1_HOMING_FEEDRATE), 0.1f, homeSpeed[i]) ||
-            !between(field<float>(axis, EPR_M1_MAX_ACCELERATION), 1, 2000) ||
-            !between(field<float>(axis, EPR_M1_MAX_TRAVEL_ACCELERATION), 1, 2000) ||
-            !between(field<float>(axis, EPR_M1_MOVE_FEEDRATE), 0.1f, speed) ||
-            !between(field<float>(axis, EPR_M1_MAX_YANK), 0, speed) ||
+            !validAcceleration(i, field<float>(axis, EPR_M1_MAX_ACCELERATION)) ||
+            !validAcceleration(i, field<float>(axis, EPR_M1_MAX_TRAVEL_ACCELERATION)) ||
+            !validFeedrate(i, field<float>(axis, EPR_M1_MOVE_FEEDRATE)) ||
+            !validYank(i, field<float>(axis, EPR_M1_MAX_YANK)) ||
             !between(low, minimum[i], 0) || !between(high, 1, maximum[i]) ||
             !between(field<float>(axis, EPR_M1_ENDSTOP_DISTANCE), 0, RMath::min(backoff[i], high - low)) ||
             !between(field<float>(motion, park[i]), low, high))

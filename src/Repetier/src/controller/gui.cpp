@@ -1018,8 +1018,7 @@ void directAction(GUIAction action, void* data) {
     case GUI_DIRECT_ACTION_STORE_EEPROM:
 #if EEPROM_MODE > 0
 #ifdef DAVINCI_10
-        EEPROM::storeDataIntoEEPROM(false);
-        if (!HAL::saveEEPROM())
+        if (!EEPROM::storeDataIntoEEPROM(false) || !HAL::saveEEPROM())
             break;
 #else
         EEPROM::markChanged();

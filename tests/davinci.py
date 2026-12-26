@@ -1072,6 +1072,117 @@ class DaVinci(unittest.TestCase):
         self.assertEqual(self.read("_ZN7Motion110resolutionE", fmt="f"), 80)
         self.assertFalse(self.writes)
 
+    def test_live_mcodes_reject_invalid_calibration(self):
+        for cmd in (
+            "M92 X0",
+            "M92 X-10",
+            "M92 E0",
+            "M92 E200",
+            "M200 D0",
+            "M200 D3.5",
+            "M201 X0",
+            "M201 X5000",
+            "M202 X-5",
+            "M202 Z0",
+            "M203 X-60",
+            "M203 Z600",
+            "M204 X-30",
+            "M204 Y-1",
+            "M204 Z20000",
+            "M207 X-1",
+            "M207 Z100",
+            "M218 X80",
+            "M218 Y-1",
+            "M218 Z2",
+            "M900 K5000",
+            "M900 W0.4 H0.2 D0",
+            "M900 W-0.4 H0.2 D1.75",
+            "M900 R-1",
+        ):
+            with self.subTest(cmd=cmd):
+                self.gcode(cmd)
+        self.assertEqual(self.read("_ZN7Motion110resolutionE", 0, "f"), 80.0)
+        self.assertEqual(self.read("_ZN7Motion110resolutionE", 12, "f"), 99.0)
+        self.assertEqual(self.read("_ZN7Motion115maxAccelerationE", 0, "f"), 1000.0)
+        self.assertEqual(
+            self.read("_ZN7Motion121maxTravelAccelerationE", 0, "f"), 1000.0
+        )
+        self.assertEqual(self.read("_ZN7Motion111maxFeedrateE", 0, "f"), 200.0)
+        self.assertEqual(self.read("_ZN7Motion111maxFeedrateE", 8, "f"), 5.0)
+        self.assertEqual(self.read("_ZN7Motion17maxYankE", 0, "f"), 10.0)
+        self.assertAlmostEqual(
+            self.read("_ZN7Motion17maxYankE", 8, "f"), 0.3, places=5
+        )
+        self.assertEqual(self.read("HeaterExtruder1", 116, "f"), 3.0)
+        self.assertEqual(self.read("HeaterExtruder1", 120, "f"), 2.0)
+        self.assertEqual(self.read("HeaterExtruder1", 124, "f"), 40.0)
+        self.assertEqual(self.read("_ZN7Motion110toolOffsetE", 0, "f"), 0.0)
+        self.assertEqual(self.read("_ZN7Motion18advanceKE", fmt="f"), 0.0)
+        self.assertEqual(self.read("_ZN7Motion114advanceEDRatioE", fmt="f"), 0.0)
+        # Valid edits must still apply.
+        self.gcode("M92 X82 E101")
+        self.gcode("M204 X4.5 Y1.5 Z30")
+        self.gcode("M900 K25 W0.4 H0.2 D1.75")
+        self.assertEqual(self.read("_ZN7Motion110resolutionE", 0, "f"), 82.0)
+        self.assertEqual(self.read("_ZN7Motion110resolutionE", 12, "f"), 101.0)
+        self.assertEqual(self.read("HeaterExtruder1", 116, "f"), 4.5)
+        self.assertEqual(self.read("_ZN7Motion18advanceKE", fmt="f"), 25.0)
+        self.assertGreater(self.read("_ZN7Motion114advanceEDRatioE", fmt="f"), 0.0)
+
+    def test_failed_m500_preserves_saved_ram_settings_for_m501(self):
+        self.mount()
+        self.settings_io()
+        self.gcode("M92 X82")
+        self.gcode("M500")
+        self.assertEqual(len(self.writes), 1)
+        start = self.read("_ZN7Motion18eprStartE")
+        self.assertEqual(struct.unpack_from("<f", self.snapshot(), start)[0], 82.0)
+        # Force an invalid live value directly to test M500 defense-in-depth.
+        self.write("_ZN7Motion110resolutionE", 0.0, fmt="f")
+        self.gcode("M500")
+        self.assertEqual(len(self.writes), 1)
+        self.assertEqual(struct.unpack_from("<f", self.snapshot(), start)[0], 82.0)
+        self.gcode("M501")
+        self.assertEqual(self.read("_ZN7Motion110resolutionE", fmt="f"), 82.0)
+
+    def test_m502_restores_active_extruder_settings_and_motor(self):
+        extruder = self.snapshot().index(struct.pack("<fff", 99.0, 20.0, 50.0))
+        self.gcode(f"M206 T3 P{extruder} X104")
+        self.gcode(f"M206 T3 P{extruder + 8} X32")
+        self.gcode(f"M206 T3 P{extruder + 16} X50")
+        self.assertEqual(self.read("_ZN7Motion110resolutionE", 12, "f"), 104.0)
+        self.assertEqual(self.read("_ZN7Motion111maxFeedrateE", 12, "f"), 32.0)
+        self.assertEqual(self.read("_ZN7Motion18advanceKE", fmt="f"), 50.0)
+        self.gcode("M502")
+        self.assertEqual(self.read("_ZN7Motion110resolutionE", 12, "f"), 99.0)
+        self.assertEqual(self.read("_ZN7Motion111maxFeedrateE", 12, "f"), 50.0)
+        self.assertEqual(self.read("_ZN7Motion18advanceKE", fmt="f"), 0.0)
+        self.assertEqual(
+            self.read("_ZN7Motion16motorsE", 12), self.addr("E1Motor")
+        )
+        pins = self.capture_motor_pins()
+        self.write("HeaterExtruder1", 200, 12, "f")
+        self.move([2, 0, 0, 0.1])
+        self.assertEqual(pins[0x400E1030, 1 << 7], 10)
+
+    def test_lcd_menus_enforce_valid_calibration_ranges(self):
+        self.mount()
+        self.settings_io()
+        self.stub("_ZN3GUI6updateEv")
+        self.write("_ZN3GUI16nextActionRepeatE", 1)
+        self.call("_Z20menuExtruderMaxSpeed9GUIActionPv", 2, "ToolExtruder1")
+        self.assertEqual(self.read("_ZN7Motion111maxFeedrateE", 12, "f"), 50.0)
+        # Single-tool da Vinci omits XYZ tool-offset pages from the extruder menu.
+        for axis in "XYZ":
+            self.assertNotIn(f"_Z15menuToolOffset{axis}9GUIActionPv", self.symbol)
+        self.write("_ZN3GUI16nextActionRepeatE", 500)
+        self.call("_Z15menuSetDriveMin9GUIActionPv", 3, "HeaterExtruder1")
+        self.call("_Z15menuSetDriveMax9GUIActionPv", 2, "HeaterExtruder1")
+        self.assertGreaterEqual(self.read("HeaterExtruder1", 132, "f"), 0.0)
+        self.assertLessEqual(self.read("HeaterExtruder1", 136, "f"), 255.0)
+        self.gcode("M500")
+        self.assertEqual(len(self.writes), 1)
+
     def test_home_button_returns_to_start(self):
         self.write("_ZN3GUI5levelE", 2)
         self.write(INPUT, self.read(INPUT) & ~(1 << 28))

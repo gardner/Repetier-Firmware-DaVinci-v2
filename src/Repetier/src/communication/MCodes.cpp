@@ -490,7 +490,25 @@ void __attribute__((weak)) MCode_85(GCode* com) {
     maxInactiveTime = static_cast<millis_t>(com->getS(0l) * 1000l);
 }
 
+#ifdef DAVINCI_10
+static bool validAxisGCode(GCode* com, bool (*check)(fast8_t, float), float scale = 1.0f) {
+    if ((com->hasX() && !check(X_AXIS, com->X * scale)) ||
+        (com->hasY() && !check(Y_AXIS, com->Y * scale)) ||
+        (com->hasZ() && !check(Z_AXIS, com->Z * scale)) ||
+        (com->hasE() && !check(E_AXIS, com->E * scale))) {
+        Com::printErrorFLN(PSTR("Invalid calibration"));
+        return false;
+    }
+    return true;
+}
+#endif
+
 void __attribute__((weak)) MCode_92(GCode* com) {
+#ifdef DAVINCI_10
+    if (!validAxisGCode(com, HAL::validResolution)) {
+        return;
+    }
+#endif
     Motion1::fillPosFromGCode(*com, Motion1::resolution, Motion1::resolution);
     Printer::updateDerivedParameter();
     if (com->hasE()) {
@@ -1102,6 +1120,12 @@ void __attribute__((weak)) MCode_200(GCode* com) {
     if (com->hasD()) {
         d = com->D;
     }
+#ifdef DAVINCI_10
+    if (!HAL::validFilamentDiameter(d)) {
+        Com::printErrorFLN(PSTR("Invalid calibration"));
+        return;
+    }
+#endif
     Tool::getTool(extruderId)->setDiameter(d);
     if (extruderId == Tool::getActiveToolId()) {
         Commands::changeFlowrateMultiply(Printer::extrudeMultiply);
@@ -1116,16 +1140,31 @@ void __attribute__((weak)) MCode_200(GCode* com) {
 }
 
 void __attribute__((weak)) MCode_201(GCode* com) {
+#ifdef DAVINCI_10
+    if (!validAxisGCode(com, HAL::validAcceleration)) {
+        return;
+    }
+#endif
     Motion1::fillPosFromGCode(*com, Motion1::maxAcceleration, Motion1::maxAcceleration);
     Printer::updateDerivedParameter();
 }
 
 void __attribute__((weak)) MCode_202(GCode* com) {
+#ifdef DAVINCI_10
+    if (!validAxisGCode(com, HAL::validAcceleration)) {
+        return;
+    }
+#endif
     Motion1::fillPosFromGCode(*com, Motion1::maxTravelAcceleration, Motion1::maxTravelAcceleration);
     Printer::updateDerivedParameter();
 }
 
 void __attribute__((weak)) MCode_203(GCode* com) {
+#ifdef DAVINCI_10
+    if (!validAxisGCode(com, HAL::validFeedrate, 1.0f / 60.0f)) {
+        return;
+    }
+#endif
     if (com->hasX()) {
         Motion1::maxFeedrate[X_AXIS] = com->X / 60.0f;
     }
@@ -1185,6 +1224,11 @@ void __attribute__((weak)) MCode_206(GCode* com) {
 }
 
 void __attribute__((weak)) MCode_207(GCode* com) {
+#ifdef DAVINCI_10
+    if (!validAxisGCode(com, HAL::validYank)) {
+        return;
+    }
+#endif
     Motion1::fillPosFromGCode(*com, Motion1::maxYank, Motion1::maxYank);
     Com::printF(Com::tJerkColon, Motion1::maxYank[X_AXIS]);
     Com::printFLN(Com::tZJerkColon, Motion1::maxYank[Z_AXIS]);
@@ -1206,6 +1250,14 @@ void __attribute__((weak)) MCode_218(GCode* com) {
         t = com->T;
     }
     Tool* tool = Tool::getTool(t);
+#ifdef DAVINCI_10
+    if ((com->hasX() && com->X != 0.0f) ||
+        (com->hasY() && com->Y != 0.0f) ||
+        (com->hasZ() && com->Z != 0.0f)) {
+        Com::printErrorFLN(PSTR("Invalid calibration"));
+        return;
+    }
+#endif
     if (com->hasX()) {
         tool->setOffsetForAxis(X_AXIS, com->X);
     }
@@ -1527,10 +1579,11 @@ void __attribute__((weak)) MCode_460(GCode* com) {
 
 void __attribute__((weak)) MCode_500(GCode* com) {
 #if EEPROM_MODE != 0
-    EEPROM::storeDataIntoEEPROM(false);
 #ifdef DAVINCI_10
-    if (!HAL::saveEEPROM())
+    if (!EEPROM::storeDataIntoEEPROM(false) || !HAL::saveEEPROM())
         return;
+#else
+    EEPROM::storeDataIntoEEPROM(false);
 #endif
     Com::printInfoFLN(Com::tConfigStoredEEPROM);
 #else
@@ -1757,6 +1810,40 @@ void __attribute__((weak)) MCode_900(GCode* com) {
     if (com->hasT() && com->T < NUM_TOOLS) {
         t = Tool::getTool(com->T);
     }
+#ifdef DAVINCI_10
+    if (com->hasK()) {
+        if (HAL::validAdvance(com->K)) {
+            t->setAdvance(com->K);
+        } else {
+            Com::printErrorFLN(PSTR("Invalid calibration"));
+        }
+    } else if (com->hasL()) {
+        if (HAL::validAdvance(com->L)) {
+            t->setAdvance(com->L);
+        } else {
+            Com::printErrorFLN(PSTR("Invalid calibration"));
+        }
+    }
+    if (com->hasR()) {
+        if (isfinite(com->R) && com->R > 0.0f) {
+            Motion1::advanceEDRatio = com->R;
+        } else {
+            Com::printErrorFLN(PSTR("Invalid calibration"));
+        }
+    } else if (com->hasD() && com->hasW() && com->hasH()) {
+        if (isfinite(com->W) && isfinite(com->H) && isfinite(com->D) &&
+            com->W > 0.0f && com->H > 0.0f && com->D > 0.0f) {
+            float ratio = com->W * com->H / (com->D * com->D * 0.25f * M_PI);
+            if (isfinite(ratio) && ratio > 0.0f) {
+                Motion1::advanceEDRatio = ratio;
+            } else {
+                Com::printErrorFLN(PSTR("Invalid calibration"));
+            }
+        } else {
+            Com::printErrorFLN(PSTR("Invalid calibration"));
+        }
+    }
+#else
     if (com->hasK() && com->K >= 0) {
         t->setAdvance(com->K);
     } else if (com->hasL() && com->L >= 0) {
@@ -1767,10 +1854,11 @@ void __attribute__((weak)) MCode_900(GCode* com) {
     } else if (com->hasD() && com->hasW() && com->hasH()) {
         Motion1::advanceEDRatio = com->W * com->H / (com->D * com->D * 0.25f * M_PI);
     }
+#endif
     Com::printF(PSTR("Advance K="));
     Com::printFloat(Motion1::advanceK, 2);
     Com::printF(PSTR(" E/D="));
-    if (Motion1::advanceEDRatio == 0) {
+    if (Motion1::advanceEDRatio != 0) {
         Com::printFloat(Motion1::advanceEDRatio, 4);
     } else {
         Com::printF(PSTR("Auto"));
