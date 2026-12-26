@@ -32,6 +32,33 @@ bool validHeater(const char* data, const HeatManager& heater, uint32_t maxPeriod
     float lower = field<float>(h, 37);
     return between(lower, 0, 255) && between(field<float>(h, 41), lower, 255);
 }
+
+// Match Tool::eepromHandle and ToolExtruder::eepromHandle. This single
+// extruder is the machine's reference tool and has no XYZ displacement.
+bool validExtruder(const char* data) {
+    const char* tool = data + ToolExtruder1.getEepromStart();
+    for (unsigned i = 0; i < 3; ++i) {
+        if (field<float>(tool, i * sizeof(float)) != 0)
+            return false;
+    }
+    const char* e = tool + ToolExtruder1.Tool::eepromSize();
+    return between(field<float>(e, 0), DAVINCI_E_STEPS * 0.8f, DAVINCI_E_STEPS * 1.2f)
+           && between(field<float>(e, 4), 0, DAVINCI_E_YANK)
+           && between(field<float>(e, 8), 0.1f, DAVINCI_E_MAX_SPEED)
+           && between(field<float>(e, 12), 1, DAVINCI_E_ACCELERATION)
+           && between(field<float>(e, 16), 0, 1000) // planner scales advance by 0.001
+           && between(field<float>(e, 20), DAVINCI_FILAMENT_DIAMETER * 0.8f, DAVINCI_FILAMENT_DIAMETER * 1.2f);
+}
+
+bool validRetraction(const char* motion) {
+    return between(field<float>(motion, EPR_M1_RETRACT_LENGTH), 0, RETRACTION_LONG_LENGTH)
+           && between(field<float>(motion, EPR_M1_RETRACT_LONG_LENGTH), 0, RETRACTION_LONG_LENGTH)
+           && between(field<float>(motion, EPR_M1_RETRACT_SPEED), 0.1f, DAVINCI_E_MAX_SPEED)
+           && between(field<float>(motion, EPR_M1_RETRACT_UNDO_SPEED), 0.1f, DAVINCI_E_MAX_SPEED)
+           && between(field<float>(motion, EPR_M1_RETRACT_ZLIFT), 0, Z_MAX_LENGTH)
+           && between(field<float>(motion, EPR_M1_RETRACT_UNDO_EXTRA_LENGTH), -RETRACTION_LENGTH, RETRACTION_LENGTH)
+           && between(field<float>(motion, EPR_M1_RETRACT_UNDO_EXTRA_LONG_LENGTH), -RETRACTION_LONG_LENGTH, RETRACTION_LONG_LENGTH);
+}
 } // namespace
 
 bool HAL::validEEPROM(const char* data) {
@@ -53,23 +80,36 @@ bool HAL::validEEPROM(const char* data) {
 bool HAL::validCalibration(const char* data) {
     const float minimum[] = {X_MIN_POS, Y_MIN_POS, Z_MIN_POS};
     const float maximum[] = {X_MIN_POS + X_MAX_LENGTH, Y_MIN_POS + Y_MAX_LENGTH, Z_MIN_POS + Z_MAX_LENGTH};
+    const float backoff[] = {ENDSTOP_X_BACK_MOVE, ENDSTOP_Y_BACK_MOVE, ENDSTOP_Z_BACK_MOVE};
+    const float homeSpeed[] = {HOMING_FEEDRATE_X, HOMING_FEEDRATE_Y, HOMING_FEEDRATE_Z};
+    const unsigned park[] = {EPR_M1_PARK_X, EPR_M1_PARK_Y, EPR_M1_PARK_Z};
+    const char* motion = data + Motion1::eprStart;
+    // updateRotMinMax() uses the stored transform even with leveling off.
+    // This profile has no probe or leveling method, so only identity is valid.
+    for (unsigned i = 0; i < 9; ++i) {
+        const float expected = i % 4 == 0 ? 1.0f : 0.0f;
+        if (field<float>(motion, EPR_M1_AUTOLEVEL_MATRIX + i * sizeof(float)) != expected)
+            return false;
+    }
     for (int i = 0; i < 3; ++i) {
-        const char* axis = data + Motion1::eprStart + i * EPR_M1_AXIS_STRIDE;
+        const char* axis = motion + i * EPR_M1_AXIS_STRIDE;
+        const float low = field<float>(axis, EPR_M1_MIN_POS);
+        const float high = field<float>(axis, EPR_M1_MAX_POS);
         const float steps = i == Z_AXIS ? ZAXIS_STEPS_PER_MM : XAXIS_STEPS_PER_MM;
         const float speed = i == Z_AXIS ? MAX_FEEDRATE_Z : MAX_FEEDRATE_X;
         if (!between(field<float>(axis, EPR_M1_RESOLUTION), steps * 0.8f, steps * 1.2f) ||
             !between(field<float>(axis, EPR_M1_MAX_FEEDRATE), 0.1f, speed) ||
-            !between(field<float>(axis, EPR_M1_HOMING_FEEDRATE), 0.1f, speed) ||
+            !between(field<float>(axis, EPR_M1_HOMING_FEEDRATE), 0.1f, homeSpeed[i]) ||
             !between(field<float>(axis, EPR_M1_MAX_ACCELERATION), 1, 2000) ||
             !between(field<float>(axis, EPR_M1_MAX_TRAVEL_ACCELERATION), 1, 2000) ||
             !between(field<float>(axis, EPR_M1_MOVE_FEEDRATE), 0.1f, speed) ||
             !between(field<float>(axis, EPR_M1_MAX_YANK), 0, speed) ||
-            !between(field<float>(axis, EPR_M1_MIN_POS), minimum[i], 0) ||
-            !between(field<float>(axis, EPR_M1_MAX_POS), 1, maximum[i]))
+            !between(low, minimum[i], 0) || !between(high, 1, maximum[i]) ||
+            !between(field<float>(axis, EPR_M1_ENDSTOP_DISTANCE), 0, RMath::min(backoff[i], high - low)) ||
+            !between(field<float>(motion, park[i]), low, high))
             return false;
     }
-    unsigned extruder = ToolExtruder1.getEepromStart() + ToolExtruder1.Tool::eepromSize();
-    return between(field<float>(data, extruder), 1, 1000) &&
+    return validExtruder(data) && validRetraction(motion) &&
            validHeater(data, HeaterExtruder1, DAVINCI_HOTEND_TIMEOUT_MS) &&
            validHeater(data, HeatedBed1, DAVINCI_BED_TIMEOUT_MS);
 }

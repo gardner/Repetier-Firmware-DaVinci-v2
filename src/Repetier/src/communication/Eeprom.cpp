@@ -76,6 +76,14 @@ void EEPROM::update(GCode* com) {
         // Do not reuse a previous command's union value on incomplete M206.
         if (com->T > 3 || (com->T == 3 ? !com->hasX() : !com->hasS()))
             return;
+#ifdef DAVINCI_10
+        // Capture pending edits in the RAM image before validating dependent
+        // fields (e.g. a park coordinate after changing the travel limit).
+        if (changedTimer) {
+            storeDataIntoEEPROM(false);
+            changedTimer = 0;
+        }
+#endif
         storePos = com->P;
         mode = EEPROMMode::SET_VAR;
         switch (com->T) {

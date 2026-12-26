@@ -63,5 +63,7 @@ HEAT_MANAGER_PID(HeatedBed1, 'B', 0, TempBed1, PWMBed1, 130, 255, 100, 10,
 HEAT_MANAGER_PID(HeaterExtruder1, 'E', 0, TempExt1, PWMExtruder1, 270, 255,
                  100, 20, DAVINCI_HOTEND_TIMEOUT_MS, 3.0, 2.0, 40, 40, 230, false)
 COOLER_MANAGER_HEATER(ExtruderCooler, HeaterExtruder1, CoolerFan, 50, 51, 255, 255)
-TOOL_EXTRUDER(ToolExtruder1, 0, 0, 0, HeaterExtruder1, E1Motor, 1.75, 99, 20,
-              50, 5000, 177, "", "", nullptr)
+// Start without pressure advance. Use M900 to tune the actual extruder.
+TOOL_EXTRUDER(ToolExtruder1, 0, 0, 0, HeaterExtruder1, E1Motor,
+              DAVINCI_FILAMENT_DIAMETER, DAVINCI_E_STEPS, DAVINCI_E_YANK,
+              DAVINCI_E_MAX_SPEED, DAVINCI_E_ACCELERATION, 0, "", "", nullptr)

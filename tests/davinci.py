@@ -185,45 +185,46 @@ class DaVinci(unittest.TestCase):
         self.mount()
         self.assertIn(0, self.card.reads)
 
-    def test_motor_pulses_and_directions(self):
+    def capture_motor_pins(self):
         pins = Counter()
 
-        def record(cpu, access, address, size, value, data):
-            pins[address, value] += 1
+        def record(cpu, offset, size, value, data):
+            pins[0x400E1000 + offset, value] += 1
 
         self.cpu.mem_unmap(0x400E1000, 4096)
-        self.cpu.mmio_map(
-            0x400E1000,
-            4096,
-            lambda *_: 0,
-            None,
-            lambda cpu, off, size, value, _: record(
-                cpu, 0, 0x400E1000 + off, size, value, None
-            ),
-            None,
-        )
+        self.cpu.mmio_map(0x400E1000, 4096, lambda *_: 0, None, record, None)
+        self.write("_ZN7Motion19axesHomedE", 7)
+        return pins
+
+    def move(self, distances):
+        coords = 0x20086100
+        self.cpu.mem_write(coords, struct.pack("<4f", *distances))
+        self.call("_ZN7Motion122moveRelativeByOfficialEPffb", coords, 0x41A00000, 0)
+        # 80 kHz stepping and 2 kHz segment preparation.
+        for _ in range(1500):
+            self.call("_ZN7Motion25timerEv")
+            for _ in range(40):
+                self.call("_ZN7Motion35timerEv")
+            if not any(self.read(f"_ZN7Motion{i}6lengthE") for i in (1, 2, 3)):
+                return
+        self.fail("Motion queue did not drain")
+
+    def test_default_extrusion_without_pressure_advance(self):
+        pins = self.capture_motor_pins()
+        self.write("HeaterExtruder1", 200, 12, "f")
+        self.move([2, 0, 0, 0.1])
+        self.assertEqual(pins[0x400E1430, 1 << 5], 160)
+        self.assertEqual(pins[0x400E1030, 1 << 7], 10)
+        self.assertEqual(self.read("_ZN7Motion18advanceKE", fmt="f"), 0)
+
+    def test_motor_pulses_and_directions(self):
+        pins = self.capture_motor_pins()
         pulses = [(0x400E1430, 1 << 5), (0x400E1430, 1 << 9), (0x400E1030, 1 << 4)]
         directions = [(0x400E1434, 1 << 4), (0x400E1430, 1 << 8), (0x400E1034, 1 << 3)]
-        self.write("_ZN7Motion19axesHomedE", 7)
-        coords = 0x20086100
         for axis, steps in enumerate([80, 80, 2560]):
             with self.subTest(axis=axis):
                 pins.clear()
-                self.cpu.mem_write(
-                    coords, struct.pack("<4f", *(int(i == axis) for i in range(4)))
-                )
-                self.call(
-                    "_ZN7Motion122moveRelativeByOfficialEPffb", coords, 0x41A00000, 0
-                )
-                # 80 kHz stepping and 2 kHz segment preparation.
-                for _ in range(1500):
-                    self.call("_ZN7Motion25timerEv")
-                    for _ in range(40):
-                        self.call("_ZN7Motion35timerEv")
-                    if not any(self.read(f"_ZN7Motion{i}6lengthE") for i in (1, 2, 3)):
-                        break
-                else:
-                    self.fail("Motion queue did not drain")
+                self.move([int(i == axis) for i in range(4)])
                 self.assertEqual(
                     [pins[p] for p in pulses],
                     [steps if i == axis else 0 for i in range(3)],
@@ -817,16 +818,93 @@ class DaVinci(unittest.TestCase):
         self.call("_Z8MCode_26P5GCode", ptr)
         self.check_abort()
 
-    def test_bad_settings_edit_preserves_live_calibration(self):
-        # M206 T3 P<resolution> X... using this build's GCode layout.
+    def edit_setting(self, offset, value):
+        # M206 T3 P<offset> X... in this build's GCode layout.
         command = 0x20086100
         self.write(command, 512 | 2048 | 8, fmt="H")
-        self.write(command, self.read("_ZN7Motion18eprStartE"), 36)
+        self.write(command, offset, 36)
         self.write(command, 3, 100, "B")
+        self.write(command, value, 12, "f")
+        self.call("_Z9MCode_206P5GCode", command)
+
+    def test_bad_settings_edit_preserves_live_calibration(self):
+        start = self.read("_ZN7Motion18eprStartE")
         for value in (82, 0, float("nan")):
-            self.write(command, value, 12, "f")
-            self.call("_Z9MCode_206P5GCode", command)
+            self.edit_setting(start, value)
             self.assertEqual(self.read("_ZN7Motion110resolutionE", fmt="f"), 82)
+        self.edit_setting(start + 96, -15)
+        self.assertEqual(self.read("_ZN7Motion119homeEndstopDistanceE", fmt="f"), 0)
+
+    def test_settings_edits_use_current_travel_limits(self):
+        start = self.read("_ZN7Motion18eprStartE")
+        self.edit_setting(start + 84, 200)  # X max, previously 204
+        self.assertEqual(self.read("_ZN7Motion16maxPosE", fmt="f"), 200)
+        self.edit_setting(start + 373, 203)  # Park X before the deferred store
+        self.assertEqual(self.read("_ZN7Motion112parkPositionE", fmt="f"), 0)
+        self.edit_setting(start + 373, 190)
+        self.assertEqual(self.read("_ZN7Motion112parkPositionE", fmt="f"), 190)
+
+    def test_settings_reject_invalid_motion_fields(self):
+        # Use a real encoded image, with a correct checksum on every mutation.
+        start = self.read("_ZN7Motion18eprStartE")
+        original = self.record()
+        extruder = original.index(struct.pack("<fff", 99.0, 20.0, 50.0))
+        for field, offset, value in (
+            ("X backoff", start + 96, -15),
+            ("Z backoff", start + 296, 50),
+            ("X park", start + 373, 999),
+            ("Y park", start + 377, float("inf")),
+            ("Z raise", start + 381, -40),
+            ("retract speed", start + 396, 0),
+            ("tool offset", extruder - 4, float("nan")),
+            ("E jerk", extruder + 4, -1),
+            ("E speed", extruder + 8, -5),
+            ("E acceleration", extruder + 12, 0),
+            ("advance", extruder + 16, float("inf")),
+            ("diameter", extruder + 20, 0),
+        ):
+            with self.subTest(field=field):
+                data = original.copy()
+                struct.pack_into("<f", data, offset, value)
+                self.cpu.mem_write(0x20085000, bytes(self.checksum(data)))
+                self.assertFalse(self.call("_ZN3HAL11validEEPROMEPKc", 0x20085000))
+
+    def test_settings_cannot_distort_unlevelled_travel(self):
+        data = self.record()
+        start = self.read("_ZN7Motion18eprStartE")
+        struct.pack_into("<f", data, start + 337, 2)  # X coefficient of the 3x3 matrix
+        self.mount()
+        self.settings_io(self.checksum(data))
+        before = self.read("_ZN7Motion16rotMaxE", fmt="f")
+        self.call("_ZN3HAL12importEEPROMEv")
+        self.call("_ZN6EEPROM4initEv")
+        self.assertEqual(self.read("_ZN7Motion16rotMaxE", fmt="f"), before)
+        self.assertEqual(self.read("_ZN7Motion110resolutionE", fmt="f"), 80)
+
+    def test_settings_accept_explicit_pressure_calibration(self):
+        data = self.record()
+        extruder = data.index(struct.pack("<fff", 99.0, 20.0, 50.0))
+        struct.pack_into("<f", data, extruder + 16, 35)
+        self.mount()
+        self.settings_io(self.checksum(data))
+        self.call("_ZN3HAL12importEEPROMEv")
+        self.call("_ZN6EEPROM4initEv")
+        self.call("_ZN4Tool10selectToolElb", 0, 1)
+        self.assertEqual(self.read("_ZN7Motion18advanceKE", fmt="f"), 35)
+
+    def test_settings_do_not_reimport_legacy_advance(self):
+        data = self.record()
+        extruder = data.index(struct.pack("<fff", 99.0, 20.0, 50.0))
+        struct.pack_into("<f", data, extruder + 16, 177)
+        data[0] = 21
+        self.mount()
+        self.settings_io(self.checksum(data))
+        self.call("_ZN3HAL12importEEPROMEv")
+        self.call("_ZN6EEPROM4initEv")
+        self.call("_ZN4Tool10selectToolElb", 0, 1)
+        self.assertEqual(self.read("_ZN7Motion18advanceKE", fmt="f"), 0)
+        self.assertEqual(self.read("_ZN7Motion110resolutionE", fmt="f"), 80)
+        self.assertFalse(self.writes)
 
     def test_home_button_returns_to_start(self):
         self.write("_ZN3GUI5levelE", 2)
