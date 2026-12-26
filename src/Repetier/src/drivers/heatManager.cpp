@@ -445,7 +445,7 @@ void HeatManager::waitForTargetTemperature() {
     millis_t startTime = HAL::timeInMilliseconds();
     millis_t hysteresisStart = 0;
     bool inHysteresis = false;
-    while (!Printer::breakLongCommand && !Printer::isAnyTempsensorDefect()) {
+    while (!Printer::breakLongCommand && !Printer::isAnyTempsensorDefect() && !isOff() && !Printer::failedMode && !GCode::hasFatalError()) {
         Commands::checkForPeriodicalActions(true);
         GCode::keepAlive(FirmwareState::WaitHeater);
         millis_t time = HAL::timeInMilliseconds();

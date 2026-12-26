@@ -222,7 +222,9 @@ void EEPROM::restoreEEPROMSettingsFromConfiguration() {
     maxInactiveTime = MAX_INACTIVE_TIME * 1000ul;
     stepperInactiveTime = STEPPER_INACTIVE_TIME * 1000ul;
 
+#ifndef DAVINCI_10
     markChanged();
+#endif
 }
 
 bool EEPROM::storeDataIntoEEPROM(uint8_t corrupted) {
@@ -259,12 +261,12 @@ bool EEPROM::storeDataIntoEEPROM(uint8_t corrupted) {
     return true;
 }
 
-void EEPROM::readDataFromEEPROM() {
+bool EEPROM::readDataFromEEPROM() {
 #if EEPROM_MODE != 0
 #ifdef DAVINCI_10
     if (!HAL::validEEPROM(HAL::virtualEeprom)) {
         Com::printErrorFLN(PSTR("Invalid settings"));
-        return;
+        return false;
     }
 #endif
     mode = EEPROMMode::READ;
@@ -272,6 +274,7 @@ void EEPROM::readDataFromEEPROM() {
     uint8_t version = HAL::eprGetByte(EPR_VERSION); // This is the saved version. Don't copy data nor set it to older versions!
     Com::printFLN(PSTR("Detected EEPROM version:"), (int)version);
 #endif
+    return true;
 }
 
 void EEPROM::initBaudrate() {

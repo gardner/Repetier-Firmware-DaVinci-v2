@@ -491,11 +491,14 @@ void __attribute__((weak)) MCode_85(GCode* com) {
 }
 
 #ifdef DAVINCI_10
-static bool validAxisGCode(GCode* com, bool (*check)(fast8_t, float), float scale = 1.0f) {
-    if ((com->hasX() && !check(X_AXIS, com->X * scale)) ||
-        (com->hasY() && !check(Y_AXIS, com->Y * scale)) ||
-        (com->hasZ() && !check(Z_AXIS, com->Z * scale)) ||
-        (com->hasE() && !check(E_AXIS, com->E * scale))) {
+static bool validAxisGCode(GCode* com, bool (*check)(fast8_t, float), bool convertUnits = true, float divisor = 1.0f) {
+    auto value = [&](float raw) {
+        return convertUnits ? Printer::convertToMM(raw) : raw / divisor;
+    };
+    if ((com->hasX() && !check(X_AXIS, value(com->X))) ||
+        (com->hasY() && !check(Y_AXIS, value(com->Y))) ||
+        (com->hasZ() && !check(Z_AXIS, value(com->Z))) ||
+        (com->hasE() && !check(E_AXIS, value(com->E)))) {
         Com::printErrorFLN(PSTR("Invalid calibration"));
         return false;
     }
@@ -512,14 +515,14 @@ void __attribute__((weak)) MCode_92(GCode* com) {
     Motion1::fillPosFromGCode(*com, Motion1::resolution, Motion1::resolution);
     Printer::updateDerivedParameter();
     if (com->hasE()) {
-        Tool::getActiveTool()->setResolution(com->E);
+        Tool::getActiveTool()->setResolution(Motion1::resolution[E_AXIS]);
     }
 }
 
 void __attribute__((weak)) MCode_99(GCode* com) {
     millis_t wait = 10000;
     if (com->hasS()) {
-        wait = 1000 * com->S;
+        wait = com->S > 0 ? static_cast<millis_t>(com->S) * 1000UL : 0UL;
     }
     if (com->hasX()) {
         Motion1::motors[X_AXIS]->disable();
@@ -530,11 +533,11 @@ void __attribute__((weak)) MCode_99(GCode* com) {
     if (com->hasZ()) {
         Motion1::motors[Z_AXIS]->disable();
     }
-    wait += HAL::timeInMilliseconds();
+    millis_t start = HAL::timeInMilliseconds();
 #ifdef DEBUG_PRINT
     debugWaitLoop = 2;
 #endif
-    while (wait - HAL::timeInMilliseconds() < 100000) {
+    while (HAL::timeInMilliseconds() - start < wait && !Printer::breakLongCommand && !Printer::failedMode) {
         Printer::defaultLoopActions();
     }
     if (com->hasX()) {
@@ -1161,7 +1164,7 @@ void __attribute__((weak)) MCode_202(GCode* com) {
 
 void __attribute__((weak)) MCode_203(GCode* com) {
 #ifdef DAVINCI_10
-    if (!validAxisGCode(com, HAL::validFeedrate, 1.0f / 60.0f)) {
+    if (!validAxisGCode(com, HAL::validFeedrate, false, 60.0f)) {
         return;
     }
 #endif
@@ -1290,6 +1293,10 @@ void __attribute__((weak)) MCode_221(GCode* com) {
 }
 
 void __attribute__((weak)) MCode_226(GCode* com) {
+#ifdef DAVINCI_10
+    // Arbitrary pin reconfiguration and unbounded pin waits are unsafe on this board.
+    return;
+#endif
     if (!com->hasS() || !com->hasP())
         return;
     {
@@ -1303,7 +1310,7 @@ void __attribute__((weak)) MCode_226(GCode* com) {
         do {
             Commands::checkForPeriodicalActions(true);
             GCode::keepAlive(FirmwareState::WaitHeater);
-        } while (HAL::digitalRead(com->P) != comp);
+        } while (HAL::digitalRead(com->P) != comp && !Printer::breakLongCommand && !Printer::failedMode);
     }
 }
 
@@ -1593,7 +1600,9 @@ void __attribute__((weak)) MCode_500(GCode* com) {
 
 void __attribute__((weak)) MCode_501(GCode* com) {
 #if EEPROM_MODE != 0
-    EEPROM::readDataFromEEPROM();
+    if (!EEPROM::readDataFromEEPROM()) {
+        return;
+    }
     // Extruder::selectExtruderById(Extruder::current->id);
     Com::printInfoFLN(Com::tConfigLoadedEEPROM);
 #else

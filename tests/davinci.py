@@ -1247,6 +1247,103 @@ class DaVinci(unittest.TestCase):
         self.gcode("M500")
         self.assertEqual(len(self.writes), 1)
 
+    def test_m203_accepts_exact_maximum_feedrates(self):
+        self.gcode("M203 X6000 Y6000 Z120 E1200")
+        self.gcode("M203 X12000 Y12000 Z300 E3000")
+        self.assertEqual(
+            [self.read("_ZN7Motion111maxFeedrateE", 4 * i, "f") for i in range(4)],
+            [200.0, 200.0, 5.0, 50.0],
+        )
+
+    def test_inch_mode_cannot_bypass_calibration_limits(self):
+        self.gcode("G20")
+        for cmd in ("M92 X80", "M201 X500", "M202 X500", "M207 X50"):
+            self.gcode(cmd)
+        self.assertEqual(self.read("_ZN7Motion110resolutionE", 0, "f"), 80.0)
+        self.assertEqual(self.read("_ZN7Motion115maxAccelerationE", 0, "f"), 1000.0)
+        self.assertEqual(
+            self.read("_ZN7Motion121maxTravelAccelerationE", 0, "f"), 1000.0
+        )
+        self.assertEqual(self.read("_ZN7Motion17maxYankE", 0, "f"), 10.0)
+        # Valid inch value (3.2 * 25.4 = 81.28 steps/mm) must still apply.
+        self.gcode("M92 X3.2")
+        self.assertAlmostEqual(
+            self.read("_ZN7Motion110resolutionE", 0, "f"), 81.28, places=3
+        )
+
+    def test_wait_for_target_exits_when_turned_off_or_failed(self):
+        self.stub("_ZN3GUI6updateEv")
+        self.stub("_ZN8Commands17printTemperaturesEv")
+        self.write("IOAnalogExt1", 2673, 20)
+        self.write("IOAnalogBed1", 3613, 20)
+        ticks = [0]
+
+        def tick(cpu, address, size, data):
+            ticks[0] += 1
+            self.now += 100
+            if ticks[0] == 2:
+                self.write("HeaterExtruder1", 0.0, 8, "f")
+            if ticks[0] >= 10:
+                self.write("_ZN7Printer16breakLongCommandE", 1, fmt="B")
+
+        handler = self.addr("_ZN8Commands25checkForPeriodicalActionsEb") & ~1
+        self.cpu.hook_add(UC_HOOK_CODE, tick, begin=handler, end=handler)
+        self.gcode("M109 S200")
+        self.assertLessEqual(ticks[0], 3)
+
+    def test_m502_does_not_auto_overwrite_saved_sd_settings(self):
+        self.mount()
+        self.settings_io()
+        self.gcode("M92 X82")
+        self.gcode("M500")
+        self.assertEqual(len(self.writes), 1)
+        self.gcode("M502")
+        for _ in range(12):
+            self.now += 100
+            self.call("_ZN6EEPROM12timerHandlerEv")
+        self.now += 20000
+        self.call("_ZN3HAL10syncEEPROMEv")
+        self.assertEqual(len(self.writes), 1)
+        start = self.read("_ZN7Motion18eprStartE")
+        self.assertEqual(struct.unpack_from("<f", self.snapshot(), start)[0], 82.0)
+
+    def test_m206_rejects_baudrate_change_and_m501_reports_failure_accurately(self):
+        self.mount()
+        self.settings_io()
+        self.gcode("M206 T2 P4 S9600")
+        self.assertEqual(self.read("baudrate"), 115200)
+        self.gcode("M500")
+        self.assertEqual(len(self.writes), 1)
+        msgs = []
+        self.stub(
+            "_ZN3Com12printInfoFLNEPKc",
+            lambda p, *_: msgs.append(
+                bytes(self.cpu.mem_read(p, 40)).split(b"\0")[0]
+            ),
+        )
+        self.write("_ZN3HAL13virtualEepromE", 0, 0, "B")
+        self.gcode("M501")
+        self.assertNotIn(b"Configuration loaded from EEPROM.", msgs)
+
+    def test_m226_disabled_and_g4_breaks_on_fault(self):
+        self.pins.clear()
+        self.gcode("M226 X0 P16 S1")
+        self.assertFalse(self.pins)
+        ticks = [0]
+
+        def tick(cpu, address, size, data):
+            ticks[0] += 1
+            self.now += 100
+            if ticks[0] == 2:
+                self.write("_ZN7Printer10failedModeE", 1, fmt="B")
+            if ticks[0] >= 10:
+                self.now += 70000
+
+        handler = self.addr("_ZN8Commands25checkForPeriodicalActionsEb") & ~1
+        self.cpu.hook_add(UC_HOOK_CODE, tick, begin=handler, end=handler)
+        self.gcode("G4 S60")
+        self.assertLessEqual(ticks[0], 3)
+
     def test_home_button_returns_to_start(self):
         self.write("_ZN3GUI5levelE", 2)
         self.write(INPUT, self.read(INPUT) & ~(1 << 28))

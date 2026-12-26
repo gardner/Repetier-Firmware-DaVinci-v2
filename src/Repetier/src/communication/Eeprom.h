@@ -108,7 +108,7 @@ public:
     static uint reserve(uint8_t sig, uint8_t version, uint length);
     static uint reserveRecover(uint8_t sig, uint8_t version, uint length);
     static bool storeDataIntoEEPROM(uint8_t corrupted = 0);
-    static void readDataFromEEPROM();
+    static bool readDataFromEEPROM();
     static void restoreEEPROMSettingsFromConfiguration();
     static void writeSettings();
     static void update(GCode* com);

@@ -22,7 +22,8 @@ bool between(float value, float low, float high) {
 bool validHeater(const char* data, const HeatManager& heater, uint32_t maxPeriod) {
     const char* h = data + heater.settingsOffset();
     uint32_t period = field<uint32_t>(h, 5);
-    if (period < 1000 || period > maxPeriod || !between(field<float>(h, 9), 1, 30))
+    if (period < 1000 || period > maxPeriod || !between(field<float>(h, 9), 1, 30) ||
+        !between(field<float>(h, 13), 0, 20))
         return false;
     // Three PID coefficients followed by the integrator limits.
     for (unsigned offset = 25; offset <= 33; offset += 4) {
@@ -135,12 +136,14 @@ bool HAL::validEEPROM(const char* data) {
         if (i != EPR_INTEGRITY_BYTE)
             sum += bytes[i];
     }
-    if (sum != bytes[EPR_INTEGRITY_BYTE] || field<int32_t>(data, EPR_BAUDRATE) != BAUDRATE)
+    if (sum != bytes[EPR_INTEGRITY_BYTE])
         return false;
     return validCalibration(data);
 }
 
 bool HAL::validCalibration(const char* data) {
+    if (field<int32_t>(data, EPR_BAUDRATE) != BAUDRATE)
+        return false;
     const float minimum[] = {X_MIN_POS, Y_MIN_POS, Z_MIN_POS};
     const float maximum[] = {X_MIN_POS + X_MAX_LENGTH, Y_MIN_POS + Y_MAX_LENGTH, Z_MIN_POS + Z_MAX_LENGTH};
     const float backoff[] = {ENDSTOP_X_BACK_MOVE, ENDSTOP_Y_BACK_MOVE, ENDSTOP_Z_BACK_MOVE};
