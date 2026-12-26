@@ -112,6 +112,7 @@ void Commands::commandLoop() {
             if (sd.state == SDState::SD_WRITING) {
                 if ((curTime - sd.lastWriteTimeMS) > (5ul * 60000ul)) {
                     GUI::setStatusP(PSTR("Receive timeout!"), GUIStatusLevel::WARNING);
+                    sd.writeFailed = true;
                     sd.finishWrite();
                 }
             }

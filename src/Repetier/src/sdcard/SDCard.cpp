@@ -58,6 +58,7 @@ SDCard::SDCard()
     , volumeLabel { 0u }
     , scheduledPause(SDScheduledPause::NO_PAUSE)
     , scheduledStop(false)
+    , writeFailed(false)
     , lastWriteTimeMS(0ul)
     , writtenBytes(0ul)
     , mountRetries(0ul)
@@ -290,6 +291,7 @@ void SDCard::unmount(const bool manual) {
 #endif
 
     selectedFile.close();
+    writeFailed = false;
 
     GUI::cwd[0u] = '/';
     GUI::cwd[1u] = '\0';
@@ -826,7 +828,11 @@ void SDCard::writeCommand(GCode* code) {
     if (params == 128u) { // Todo: What is this?
         Com::printErrorFLN(Com::tAPIDFinished);
     } else {
-        writtenBytes += selectedFile.write(buf, p);
+        size_t written = selectedFile.write(buf, p);
+        writtenBytes += written;
+        if (written != p) {
+            writeFailed = true;
+        }
 
         if ((HAL::timeInMilliseconds() - lastWriteTimeMS) > 1000ul && writtenBytes) {
             if (GUI::statusLevel == GUIStatusLevel::BUSY) {
@@ -845,7 +851,8 @@ void SDCard::writeCommand(GCode* code) {
             lastWriteTimeMS = HAL::timeInMilliseconds();
         }
     }
-    if (selectedFile.getWriteError()) {
+    if (writeFailed || selectedFile.getWriteError()) {
+        writeFailed = true;
         Com::printFLN(Com::tErrorWritingToFile);
     }
 }
@@ -953,6 +960,7 @@ void SDCard::startWrite(const char* filename) {
         Com::printFLN(Com::tOpenFailedFile, filename);
     } else {
         writtenBytes = 0ul;
+        writeFailed = false;
         GUI::setStatusP(PSTR("Receiving file..."), GUIStatusLevel::BUSY);
         Com::printFLN(Com::tWritingToFile, filename);
         lastWriteTimeMS = HAL::timeInMilliseconds();
@@ -965,11 +973,21 @@ void SDCard::finishWrite() {
     if (state != SDState::SD_WRITING) {
         return;
     }
+    bool ok = !writeFailed && !selectedFile.getWriteError();
     writtenBytes = selectedFile.fileSize();
-    selectedFile.sync(); // exFat seems to require a manual sync for now
-    selectedFile.close();
+    if (!selectedFile.sync()) {
+        ok = false;
+    }
+    if (!selectedFile.close()) {
+        ok = false;
+    }
+    writeFailed = false;
     state = SDState::SD_MOUNTED;
-    Com::printFLN(Com::tDoneSavingFile);
+    if (ok) {
+        Com::printFLN(Com::tDoneSavingFile);
+    } else {
+        Com::printFLN(Com::tErrorWritingToFile);
+    }
     GUI::pop();
 }
 

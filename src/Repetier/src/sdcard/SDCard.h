@@ -145,6 +145,7 @@ public:
 
     SDScheduledPause scheduledPause;
     bool scheduledStop;
+    bool writeFailed;
     millis_t lastWriteTimeMS;
     uint32_t writtenBytes;
 

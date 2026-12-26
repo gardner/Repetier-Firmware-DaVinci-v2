@@ -318,7 +318,7 @@ public:
     inline void setI(float val) {
         I = val;
         params |= 4096;
-        params2 |= 8;
+        params2 |= 1;
     }
 
     inline float getI(float def) {

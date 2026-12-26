@@ -1341,12 +1341,16 @@ void SerialGCodeSource::close() {
 void SerialGCodeSource::prefetchContent() {
 #if EMERGENCY_PARSER
     while (stream->available() && bufLength + bufLengthRead < SERIAL_IN_BUFFER) {
-        commandReceiving[commandsReceivingWritePosition++] = buffer[bufWritePos++] = stream->read();
+        uint8_t byte = static_cast<uint8_t>(stream->read());
+        if (!sendAsBinary && commentDetected && byte != 0 && byte != '\n' && byte != '\r' && isOpen()) {
+            continue;
+        }
+        commandReceiving[commandsReceivingWritePosition++] = buffer[bufWritePos++] = byte;
         if (bufWritePos >= SERIAL_IN_BUFFER) {
             bufWritePos = 0;
         }
         bufLengthRead++;
-        if (commandsReceivingWritePosition == 1) {
+        if (commandsReceivingWritePosition == 1 && !commentDetected) {
             sendAsBinary = (commandReceiving[0] & 128) != 0;
         } // first byte detection
         if (sendAsBinary) {
@@ -1410,8 +1414,11 @@ void SerialGCodeSource::prefetchContent() {
                 }
             }
         }
-        if (commandsReceivingWritePosition >= MAX_CMD_SIZE - 1) { // should not happen! Only to recover
+        if (commandsReceivingWritePosition >= MAX_CMD_SIZE - 1 ||
+            (bufLength == 0 && bufLengthRead >= SERIAL_IN_BUFFER)) { // should not happen! Only to recover
             commandsReceivingWritePosition = 0;
+            commentDetected = false;
+            sendAsBinary = false;
             bufLength += bufLengthRead;
             bufLengthRead = 0;
         }

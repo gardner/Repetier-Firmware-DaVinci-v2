@@ -519,6 +519,58 @@ class DaVinci(unittest.TestCase):
         self.call("_ZN6SDCard7unmountEb", "sd", 0)
         self.assertEqual(self.read("PWMExtruder1", 4), 255)
 
+    def usb_stream(self, data):
+        rx = deque(data)
+        self.stub("_ZN17RepetierSerialUSB9availableEv", lambda *_: len(rx))
+        self.stub(
+            "_ZN17RepetierSerialUSB4readEv",
+            lambda *_: rx.popleft() if rx else 0xFFFFFFFF,
+        )
+        return rx
+
+    def test_usb_long_comment_does_not_stall_serial(self):
+        for prefix in (
+            b";" + b"a" * 127 + b"\n",
+            b";" + b"a" * 256 + b"\n",
+            b"M105 ;" + b"a" * 200 + b"\n",
+        ):
+            with self.subTest(length=len(prefix)):
+                self.setUp()
+                self.heat()
+                self.stub("_ZN3GUI6updateEv")
+                rx = self.usb_stream(prefix + b"M104 S0\n")
+                self.run_commands(10)
+                self.assertFalse(rx)
+                self.assertEqual(self.read("HeaterExtruder1", 8, "f"), 0)
+                self.assertEqual(self.read("PWMExtruder1", 4), 0)
+
+    def test_sd_file_upload_reports_write_sync_and_close_errors(self):
+        for mode in ("good", "short", "sync", "close"):
+            with self.subTest(mode=mode):
+                self.setUp()
+                self.stub("_ZN3GUI6updateEv")
+                self.mount()
+                self.settings_io()
+                self.short = mode == "short"
+                self.close_ok = mode != "close"
+                self.stub("_ZN10FsBaseFile4syncEv", lambda *_: int(mode != "sync"))
+                messages = []
+                self.stub(
+                    "_ZN3Com8printFLNEPKc",
+                    lambda p, *_: messages.append(
+                        bytes(self.cpu.mem_read(p, 32)).split(b"\0")[0]
+                    ),
+                )
+                rx = self.usb_stream(b"M28 CHECK.GCO\nM104 S200\nM29\n")
+                self.run_commands(8)
+                self.assertFalse(rx)
+                if mode == "good":
+                    self.assertIn(b"Done saving file.", messages)
+                    self.assertNotIn(b"Error writing to file", messages)
+                else:
+                    self.assertNotIn(b"Done saving file.", messages)
+                    self.assertIn(b"Error writing to file", messages)
+
     def test_normal_eof(self):
         self.job()
         data = bytes(
@@ -597,6 +649,8 @@ class DaVinci(unittest.TestCase):
 
         def open_file(file, path, flags):
             self.paths.append(bytes(self.cpu.mem_read(path, 24)).split(b"\0")[0])
+            self.write(file, 0x08, 0, "B")  # FatFile::FILE_ATTR_FILE
+            self.write(file, 0, 1, "B")  # FatFile::m_error
             self.write(file, file, 56)  # FsBaseFile::m_fFile in this SAM build
             return 1
 
