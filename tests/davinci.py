@@ -621,6 +621,12 @@ class DaVinci(unittest.TestCase):
         self.assertEqual(
             self.call("_ZN17RepetierSerialUSB5writeEh", "SerialUSB", ord("A")), 0
         )
+        before = calls[0]
+        self.assertEqual(
+            self.call("_ZN17RepetierSerialUSB5writeEh", "SerialUSB", ord("B")), 0
+        )
+        # Subsequent bytes while still stalled must drop immediately without re-waiting.
+        self.assertEqual(calls[0] - before, 1)
 
     def test_serial_out_of_order_discard_wraps_at_zero_not_128(self):
         self.stub("_ZN3GUI6updateEv")

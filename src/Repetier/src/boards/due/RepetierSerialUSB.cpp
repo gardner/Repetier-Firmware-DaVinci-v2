@@ -105,13 +105,23 @@ size_t RepetierSerialUSB::write(const uint8_t c) {
         return 0;
 
     /* Wait until the PC has read the pending to be sent data, but bound the
-       wait so a stalled host cannot freeze heater or motion control. */
-    millis_t start = HAL::timeInMilliseconds();
-    while (usb_task_cdc_isenabled() && usb_task_cdc_dtr_active() && !udi_cdc_is_tx_ready()) {
-        if (HAL::timeInMilliseconds() - start >= 20UL) {
+       wait and remember a stalled endpoint so multi-byte prints drop quickly
+       instead of starving heater control or tripping the watchdog. */
+    static bool txStalled = false;
+    if (udi_cdc_is_tx_ready()) {
+        txStalled = false;
+    } else {
+        if (txStalled) {
             return 0;
         }
-    };
+        millis_t start = HAL::timeInMilliseconds();
+        while (usb_task_cdc_isenabled() && usb_task_cdc_dtr_active() && !udi_cdc_is_tx_ready()) {
+            if (HAL::timeInMilliseconds() - start >= 5UL) {
+                txStalled = true;
+                return 0;
+            }
+        }
+    }
 
     /* Do not even bother sending anything if USB CDC is not enumerated
      or not configured on the PC side or there is no program on the PC
