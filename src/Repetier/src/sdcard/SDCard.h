@@ -68,6 +68,7 @@ public:
 
     void finishWrite();
     void finishPrint();
+    void abortPrint();
 
     void printCardInfo(bool json = false);
     bool printIfCardErrCode(); // Just prints a small hex errorcode for the lookup table

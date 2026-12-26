@@ -165,7 +165,7 @@ void HeatManager::update() {
     }
     lastUpdate = time;
     if (error != HeaterError::NO_ERROR) {
-        if (input->isDefect()) {
+        if (sensorFault()) {
             return; // do nothing in error state
         } else {
 #if defined(PERMANENT_HEATER_ERRORS)
@@ -197,7 +197,9 @@ void HeatManager::update() {
         printName();
         Com::printFLN(PSTR(" plugged in."));
     }
-    if (input->isDefect()) {
+    if (sensorFault()) {
+        // Debounce the report, never the decision to remove power.
+        output->set(0);
         if (hotPluggable) {
             setCurrentTemperature(0);
             // setTargetTemperature(0); // unplugged mode will prevent errors
@@ -662,6 +664,13 @@ void HeatManagerPID::showConfigMenu(GUIAction action) {
 void HeatManagerPID::autocalibrate(GCode* g) {
     ENSURE_POWER
     float temp = g->hasS() ? g->S : 150;
+    setTargetTemperature(getOffTemperature());
+    if (Printer::breakLongCommand || Printer::failedMode || sensorFault()
+        || !(temp > MAX_ROOM_TEMPERATURE && temp <= maxTemperature)
+        || input->get() > maxTemperature) {
+        Com::printErrorFLN(PSTR("Unsafe PID calibration"));
+        return;
+    }
     int maxCycles = g->hasR() ? static_cast<int>(g->R) : 5;
     bool storeValues = g->hasX();
     int method = g->hasC() ? static_cast<int>(g->C) : 0;
@@ -698,6 +707,12 @@ void HeatManagerPID::autocalibrate(GCode* g) {
         Commands::checkForPeriodicalActions(true); // update heaters etc.
         GCode::keepAlive(FirmwareState::WaitHeater);
         setCurrentTemperature(input->get());
+        if (Printer::breakLongCommand || Printer::failedMode || sensorFault()
+            || currentTemperature > maxTemperature || decoupleMode != DecoupleMode::CALIBRATING) {
+            setTargetTemperature(getOffTemperature());
+            Com::printErrorFLN(PSTR("PID calibration interrupted"));
+            return;
+        }
         millis_t time = HAL::timeInMilliseconds();
         maxTemp = RMath::max(maxTemp, currentTemperature);
         minTemp = RMath::min(minTemp, currentTemperature);

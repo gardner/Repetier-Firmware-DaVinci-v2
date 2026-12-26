@@ -1365,6 +1365,7 @@ void Printer::continuePrint() {
 #if SDSUPPORT
     if (Printer::isMenuMode(MENU_MODE_SD_PRINTING + MENU_MODE_PAUSED)) {
         sd.continuePrint();
+        return; // Only the SD state machine can clear its own pause.
     } else
 #endif
 #endif

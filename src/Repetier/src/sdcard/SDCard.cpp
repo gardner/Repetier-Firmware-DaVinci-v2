@@ -271,6 +271,8 @@ void SDCard::unmount(const bool manual) {
         // in case we're unmounting manually due to sd error
         return;
     }
+    if (state == SDState::SD_PRINTING || scheduledStop)
+        abortPrint();
     mountRetries = 0u;
 
     if (!volumeLabel[0u]) {
@@ -297,11 +299,6 @@ void SDCard::unmount(const bool manual) {
 #endif
 
     Printer::setMenuMode(MENU_MODE_SD_MOUNTED + MENU_MODE_PAUSED + MENU_MODE_SD_PRINTING, false);
-
-    if (state == SDState::SD_PRINTING) { // unmounted while printing!
-        stopPrint(true);
-        GUI::setStatusP(PSTR("SD Card removed!"), GUIStatusLevel::ERROR);
-    }
 
     scheduledPause = SDScheduledPause::NO_PAUSE; // cancel any scheduled pauses. only scheduled stops survive
     state = manual ? SDState::SD_SAFE_EJECTED : SDState::SD_UNMOUNTED;
@@ -448,6 +445,9 @@ bool SDCard::selectFile(const char* filename, const bool silent) {
         }
         return false;
     }
+    // A failed M23 must not leave a previously selected file eligible for M24.
+    selectedFile.close();
+    selectedFileSize = selectedFilePos = 0;
     if (!validGCodeExtension(filename)) {
         if (!silent) {
             Com::printFLN(Com::tInvalidFiletype);
@@ -492,8 +492,8 @@ bool SDCard::printIfCardErrCode() {
 
 void SDCard::startPrint() {
     if (state != SDState::SD_MOUNTED
-        || !selectedFile.isOpen()
-        || Printer::failedMode) {
+        || !selectedFile.isOpen() || selectedFilePos >= selectedFileSize
+        || scheduledStop || Printer::failedMode) {
         return;
     }
     scheduledStop = false;
@@ -532,9 +532,10 @@ void SDCard::printFullyPaused() {
     if (scheduledPause != SDScheduledPause::PARKING_PLANNED) {
         return;
     }
-    scheduledPause = SDScheduledPause::NO_PAUSE;
     if (EVENT_SD_PAUSE_START(false)) {
         Commands::waitUntilEndOfAllBuffers();
+        if (state != SDState::SD_PRINTING || Printer::failedMode)
+            return;
         Motion1::pushToMemory();
         Printer::moveToReal(IGNORE_COORDINATE, IGNORE_COORDINATE, IGNORE_COORDINATE,
                             Motion1::currentPosition[E_AXIS] - RETRACT_ON_PAUSE,
@@ -545,14 +546,18 @@ void SDCard::printFullyPaused() {
         }
         Motion1::moveToParkPosition();
         GCode::executeFString(PSTR(PAUSE_START_COMMANDS));
-        scheduledPause = SDScheduledPause::PARKED;
+        if (state == SDState::SD_PRINTING)
+            scheduledPause = SDScheduledPause::PARKED;
+    } else {
+        scheduledPause = SDScheduledPause::NO_PAUSE;
     }
     EVENT_SD_PAUSE_END(false);
 }
 
 void SDCard::continuePrint() {
     if (state != SDState::SD_PRINTING
-        || !Printer::isMenuMode(MENU_MODE_PAUSED)) {
+        || scheduledPause == SDScheduledPause::PARKING_PLANNED
+        || Printer::failedMode || !Printer::isMenuMode(MENU_MODE_PAUSED)) {
         return;
     }
     GUI::setStatusP(PSTR("Continuing..."), GUIStatusLevel::BUSY);
@@ -596,6 +601,8 @@ void SDCard::continuePrint() {
         }
     }
     EVENT_SD_CONTINUE_END(scheduledPause);
+    if (state != SDState::SD_PRINTING || Printer::failedMode)
+        return;
     GCodeSource::registerSource(&sdSource);
     Printer::setPrinting(true);
     Printer::setMenuMode(MENU_MODE_PAUSED, false);
@@ -604,12 +611,35 @@ void SDCard::continuePrint() {
     GUI::setStatusP(Com::tEmpty, GUIStatusLevel::REGULAR);
 }
 
+void SDCard::abortPrint() {
+    // An interrupted job cannot supply the rest of its shutdown commands.
+    // Finish detaching the source before invoking fatalError, so it cannot
+    // schedule a park on a lost position or emit a successful EOF message.
+    HeatManager::disableAllHeaters();
+    Printer::breakLongCommand = true;
+    Motion1::emergencyStop();
+    scheduledPause = SDScheduledPause::NO_PAUSE;
+    scheduledStop = false;
+    if (GCodeSource::activeSource == &sdSource) {
+        GCode::commandsReceivingWritePosition = 0;
+        GCode::commentDetected = false;
+    }
+    GCodeSource::removeSource(&sdSource);
+    Printer::setPrinting(false);
+    Printer::setMenuMode(MENU_MODE_SD_PRINTING | MENU_MODE_PAUSED, false);
+    state = SDState::SD_MOUNTED;
+    selectedFileSize = selectedFilePos = 0;
+    selectedFile.close();
+    GCode::fatalError(PSTR("SD print interrupted"), FATAL_FLAG_MOTORS | FATAL_FLAG_HEATER);
+}
+
 void SDCard::stopPrint(const bool silent) {
     if (state != SDState::SD_PRINTING
         || scheduledStop) {
         return;
     }
     scheduledStop = true;
+    scheduledPause = SDScheduledPause::NO_PAUSE;
     state = SDState::SD_MOUNTED;
     Printer::setMenuMode(MENU_MODE_SD_PRINTING + MENU_MODE_PAUSED, false);
     Printer::setPrinting(false);

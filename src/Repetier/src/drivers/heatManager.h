@@ -83,6 +83,17 @@ public:
         hysteresisTime = _hysteresisTime;
         maxWait = _maxWait;
     }
+    // A disconnected da Vinci thermistor can still read inside the ADC rails.
+    bool sensorFault() {
+        if (input->isDefect())
+            return true;
+#ifdef DAVINCI_10
+        float t = input->get();
+        return !(t >= -10 && t <= maxTemperature + 5);
+#else
+        return false;
+#endif
+    }
     virtual void setTargetTemperature(float temp) {
         if (temp > maxTemperature) {
             Com::printWarningF(PSTR("Selected temp. was higher then max. temperaure. Max. Temp:"));
@@ -92,6 +103,7 @@ public:
         }
         // if (temp <= ((flags & FLAG_HEATMANAGER_FREEZER) == 0 ? getOffTemperature() : -200)) {
         if (temp <= getOffTemperature()) {
+            output->set(0);
             decoupleMode = DecoupleMode::NO_HEATING;
         } else if (fabs(temp - currentTemperature) < 0.5 * decoupleVariance) {
             decoupleMode = DecoupleMode::HOLDING;

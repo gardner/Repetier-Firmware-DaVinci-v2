@@ -157,6 +157,11 @@ void Commands::checkForPeriodicalActions(bool allowNewMoves) {
     }
 
     executePeriodical = 0;
+#if SDSUPPORT && !NEW_FILE_HANDLING && SDCARDDETECT > -1
+    // Heat waits do not call Printer::defaultLoopActions.
+    if (sd.state == SDState::SD_PRINTING && HAL::digitalRead(SDCARDDETECT) != SDCARDDETECTINVERTED)
+        sd.unmount(false);
+#endif
     EEPROM::timerHandler(); // store changes after timeout
     // include generic 100ms calls
 #undef IO_TARGET

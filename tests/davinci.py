@@ -1,0 +1,401 @@
+# /// script
+# requires-python = ">=3.10"
+# dependencies = [
+#     "pyelftools==0.33",
+#     "unicorn==2.1.4",
+# ]
+# ///
+"""Exercise a compiled Arduino Due image without connecting a printer."""
+
+import struct
+import sys
+import unittest
+from collections import Counter, deque
+from pathlib import Path
+
+from elftools.elf.elffile import ELFFile
+from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_MODE_MCLASS, UC_HOOK_CODE, UC_HOOK_MEM_WRITE
+from unicorn.arm_const import (
+    UC_ARM_REG_LR,
+    UC_ARM_REG_PC,
+    UC_ARM_REG_SP,
+    UC_ARM_REG_R3,
+    UC_ARM_REG_R0,
+    UC_ARM_REG_R1,
+    UC_ARM_REG_R2,
+)
+
+# SAM3X8E, PIO controller A. Card detect is active low on PA25.
+PIOA = 0x400E0E00
+SET, CLEAR, INPUT = PIOA + 0x30, PIOA + 0x34, PIOA + 0x3C
+MENU_MODE = "_ZN7Printer8menuModeE"
+MOUNTED, PAUSED, PRINTING = 1, 4, 16
+RETURN = 0xF0000
+
+
+class DaVinci(unittest.TestCase):
+    def setUp(self):
+        cpu = self.cpu = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
+        cpu.mem_map(0x80000, 512 * 1024)
+        cpu.mem_map(0x20070000, 96 * 1024)
+        cpu.mem_map(0x40000000, 1024 * 1024)
+        with IMAGE.open("rb") as stream:
+            elf = ELFFile(stream)
+            for segment in elf.iter_segments():
+                if segment["p_type"] == "PT_LOAD":
+                    cpu.mem_write(segment["p_vaddr"], segment.data())
+            self.symbol = {
+                s.name: s["st_value"] for s in elf.get_section_by_name(".symtab").iter_symbols()
+            }
+
+        self.now = 1000
+        self.pins = []
+        self.card = Card()
+        cpu.mem_map(0xE000E000, 4096)
+        for name in self.symbol:
+            if name.startswith("_ZN3Com") and "print" in name:
+                self.stub(name)
+        for name in (
+            "__aeabi_atexit", "delay", "TimeTick_Configure", "trng_enable",
+            "trng_read_output_data", "usb_task_init", "_ZN3HAL10setupTimerEv",
+            "_ZN3HAL11analogStartEv", "_ZN9UARTClass20setInterruptPriorityEm",
+            "_ZN17RepetierSerialUSB5beginEl", "_ZN3HAL17delayMillisecondsEj",
+            "_ZN7Printer16playDefaultSoundE13DefaultSounds",
+            "_ZN8Commands15checkFreeMemoryEv", "_ZN8Commands18writeLowestFreeRAMEv",
+            "_ZN3HAL7spiInitEv", "_ZN6SDCard13printCardInfoEb",
+        ):
+            if name in self.symbol:
+                self.stub(name)
+        self.stub("millis", lambda *_: self.now)
+        self.stub("GetTickCount", lambda *_: self.now)
+        self.stub("pinMode", lambda pin, mode, _: self.pins.append((pin, mode)))
+        self.stub("digitalWrite", self.card.select)
+        self.cpu.hook_add(UC_HOOK_MEM_WRITE, self.card.write, begin=SET, end=CLEAR)
+        self.write(INPUT, (1 << 25) | (7 << 26))  # empty slot and released keys
+        self.write(0x400E123C, (1 << 29) | (1 << 30) | (1 << 19))
+        for pos in range(self.symbol["__init_array_start"], self.symbol["__init_array_end"], 4):
+            self.call(self.read(pos))
+        self.call("_ZN7Printer5setupEv")
+
+    def stub(self, name, callback=None):
+        def handle(cpu, address, size, data):
+            if callback:
+                result = callback(*(cpu.reg_read(r) for r in self.regs[:3]))
+                if result is not None:
+                    cpu.reg_write(UC_ARM_REG_R0, int(result))
+            cpu.reg_write(UC_ARM_REG_PC, cpu.reg_read(UC_ARM_REG_LR))
+        address = self.symbol[name] & ~1
+        self.cpu.hook_add(UC_HOOK_CODE, handle, begin=address, end=address)
+
+    regs = (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3)
+
+    def addr(self, name):
+        return self.symbol[name] if isinstance(name, str) else name
+
+    def read(self, name, offset=0, fmt="I"):
+        return struct.unpack("<"+fmt, self.cpu.mem_read(self.addr(name)+offset, struct.calcsize("<"+fmt)))[0]
+
+    def write(self, name, value, offset=0, fmt="I"):
+        self.cpu.mem_write(self.addr(name)+offset, struct.pack("<"+fmt, value))
+
+    def call(self, name, *args):
+        cpu = self.cpu
+        cpu.reg_write(UC_ARM_REG_SP, 0x20087FF0)
+        cpu.reg_write(UC_ARM_REG_LR, RETURN | 1)
+        for reg, val in zip(self.regs, (*args, 0, 0, 0, 0)):
+            cpu.reg_write(reg, self.addr(val))
+        try:
+            cpu.emu_start(self.addr(name) | 1, RETURN, count=0 if "timerEv" in str(name) else 8000000)
+        except Exception as e:
+            self.fail(f"{name} at {cpu.reg_read(UC_ARM_REG_PC):#x}, LR {cpu.reg_read(UC_ARM_REG_LR):#x}: {e}")
+        self.assertEqual(cpu.reg_read(UC_ARM_REG_PC), RETURN, f"{name} stopped at {cpu.reg_read(UC_ARM_REG_PC):#x}")
+        return cpu.reg_read(UC_ARM_REG_R0)
+
+    def test_boot(self):
+        self.assertEqual([self.read("_ZN7Motion110resolutionE", 4*i, "f") for i in range(4)], [80,80,2560,99])
+        self.assertEqual(self.read("g_APinDescription", 93 * 28 + 4), 1 << 4)
+        self.assertEqual(self.read(MENU_MODE, fmt="H") & MOUNTED, 0)
+        self.assertFalse(self.card.reads)
+
+    def heat(self, bed=False, adc=None):
+        heater, analog, pwm, target, cold = (
+            ("HeatedBed1", "IOAnalogBed1", "PWMBed1", 90, 3613) if bed else
+            ("HeaterExtruder1", "IOAnalogExt1", "PWMExtruder1", 200, 2673)
+        )
+        self.write(analog, cold, 20)
+        self.now += 100
+        self.call("_ZN11HeatManager20setTargetTemperatureEf", heater, struct.unpack("<I",struct.pack("<f",target))[0])
+        self.call("_ZN11HeatManager6updateEv", heater)
+        self.assertEqual(self.read(pwm, 4, "B"), 255)
+        if adc is not None:
+            self.now += 100
+            self.write(analog, adc, 20)
+            self.call("_ZN11HeatManager6updateEv", heater)
+            self.assertEqual(self.read(pwm, 4, "B"), 0)
+
+    def test_hotend_fault(self):
+        self.heat(adc=4095)
+
+    def test_bed_fault(self):
+        self.heat(bed=True, adc=0)
+
+    def mount(self):
+        self.stub("_ZN3HAL12importEEPROMEv")
+        self.write(INPUT, 7 << 26)
+        self.call("_ZN6SDCard5mountEb", "sd", 1)
+        self.assertEqual(self.read(MENU_MODE, fmt="H") & MOUNTED, MOUNTED, self.card.reads)
+
+    def test_mount(self):
+        self.mount()
+        self.assertIn(0, self.card.reads)
+
+    def test_motor_pulses_and_directions(self):
+        pins = Counter()
+        def record(cpu, access, address, size, value, data):
+            pins[address, value] += 1
+
+        self.cpu.mem_unmap(0x400E1000, 4096)
+        self.cpu.mmio_map(0x400E1000, 4096, lambda *_: 0, None,
+                          lambda cpu, off, size, value, _: record(cpu, 0, 0x400E1000 + off, size, value, None), None)
+        pulses = [(0x400E1430, 1 << 5), (0x400E1430, 1 << 9), (0x400E1030, 1 << 4)]
+        directions = [(0x400E1434, 1 << 4), (0x400E1430, 1 << 8), (0x400E1034, 1 << 3)]
+        self.write("_ZN7Motion19axesHomedE", 7)
+        coords = 0x20086100
+        for axis, steps in enumerate([80, 80, 2560]):
+            with self.subTest(axis=axis):
+                pins.clear()
+                self.cpu.mem_write(coords, struct.pack("<4f", *(int(i == axis) for i in range(4))))
+                self.call("_ZN7Motion122moveRelativeByOfficialEPffb", coords, 0x41a00000, 0)
+                # 80 kHz stepping and 2 kHz segment preparation.
+                for _ in range(1500):
+                    self.call("_ZN7Motion25timerEv")
+                    for _ in range(40):
+                        self.call("_ZN7Motion35timerEv")
+                    if not any(self.read(f"_ZN7Motion{i}6lengthE") for i in (1, 2, 3)):
+                        break
+                else:
+                    self.fail("Motion queue did not drain")
+                self.assertEqual([pins[p] for p in pulses], [steps if i == axis else 0 for i in range(3)])
+                self.assertGreater(pins[directions[axis]], 0)
+
+    def test_buttons(self):
+        # PA27 OK, PA26 back, PC29 next, PC19 previous, PC30 right.
+        for port, bit, action in [(INPUT, 27, 4), (INPUT, 26, 6),
+                                  (0x400E123C, 29, 2), (0x400E123C, 19, 3),
+                                  (0x400E123C, 30, 4)]:
+            with self.subTest(bit=bit):
+                self.now += 300
+                self.write("_ZN3GUI10nextActionE", 0)
+                self.write(port, self.read(port) & ~(1 << bit))
+                self.call("_ZN3GUI14handleKeypressEv")
+                actual = self.read("_ZN3GUI10nextActionE")
+                self.write(port, self.read(port) | (1 << bit))
+                self.call("_ZN3GUI14handleKeypressEv")
+                self.assertEqual(actual, action)
+
+    def test_long_warning(self):
+        rows = {}
+        def capture(row, buf, _):
+            rows[row] = bytes(self.cpu.mem_read(buf, 20)).split(b"\0")[0]
+        self.stub("_Z8printRowhPc", capture)
+        ptr = 0x20086100
+        self.cpu.mem_write(ptr, b"Sensor disconnected at hotend\0")
+        self.call("_Z13warningScreen9GUIActionPv", 1, ptr)
+        self.assertTrue(rows[1].startswith(b"Sensor disconnected"), rows)
+
+    def test_cold_hotend_open_circuit(self):
+        # Parallel resistor leaves a disconnected hotend below full ADC scale.
+        self.heat(adc=2864)
+
+    def test_bed_overtemperature(self):
+        self.heat(bed=True, adc=859)
+
+    def test_off_command_clears_output(self):
+        self.heat()
+        self.call("_ZN11HeatManager20setTargetTemperatureEf", "HeaterExtruder1", 0)
+        self.assertEqual(self.read("PWMExtruder1", 4), 0)
+
+    def test_disabled_autotune_with_broken_sensor(self):
+        self.write("IOAnalogExt1", 4095, 20)
+        self.write("_ZN7Printer16breakLongCommandE", 1, fmt="B")
+        writes = []
+        def observe(cpu, access, address, size, value, data):
+            writes.append(value)
+        output = self.addr("PWMExtruder1") + 4
+        self.cpu.hook_add(UC_HOOK_MEM_WRITE, observe, begin=output, end=output)
+        self.call("_ZN14HeatManagerPID13autocalibrateEP5GCode", "HeaterExtruder1", 0x20086100)
+        self.assertFalse(any(writes), writes)
+
+    def job(self):
+        root = self.card.sectors[130] = bytearray(512)
+        root[:11] = b"JOB     GCO"
+        struct.pack_into("<HI", root, 26, 2, 5)
+        self.card.sectors[162] = b"M105\n".ljust(512, b"\0")
+        self.mount()
+        name = 0x20086100
+        self.cpu.mem_write(name, b"JOB.GCO\0")
+        self.assertTrue(self.call("_ZN6SDCard10selectFileEPKcb", "sd", name, 1))
+        self.call("_ZN6SDCard10startPrintEv", "sd")
+        self.assertEqual(self.read(MENU_MODE, fmt="H"), 19)
+        self.heat()
+
+    def check_abort(self):
+        self.assertEqual(self.read("PWMExtruder1", 4), 0)
+        self.assertEqual(self.read("HeaterExtruder1", 8, "f"), 0)
+        self.assertFalse(self.read(MENU_MODE, fmt="H") & (2 | PRINTING | PAUSED))
+        self.assertTrue(self.read("_ZN7Printer10failedModeE", fmt="B"))
+        self.assertFalse(self.read("_ZN7Motion19axesHomedE"))
+        self.assertFalse(self.read("_ZN7Motion16lengthE"))
+
+    def test_card_loss(self):
+        self.job()
+        self.write("_ZN7Motion19axesHomedE", 7)
+        self.write("_ZN7Motion16lengthE", 2)
+        self.call("_ZN6SDCard7unmountEb", "sd", 0)
+        self.check_abort()
+
+    def test_card_loss_during_wait(self):
+        self.job()
+        self.write(INPUT, 1 << 25)
+        self.write("executePeriodical", 1, fmt="B")
+        self.call("_ZN8Commands25checkForPeriodicalActionsEb")
+        self.check_abort()
+
+    def test_read_error(self):
+        self.job()
+        self.stub("_ZN10FsBaseFile4readEv", lambda *_: -1)
+        self.call("_ZN17SDCardGCodeSource8readByteEv", "sdSource")
+        self.check_abort()
+
+    def test_idle_removal(self):
+        self.mount()
+        self.heat()
+        self.call("_ZN6SDCard7unmountEb", "sd", 0)
+        self.assertEqual(self.read("PWMExtruder1", 4), 255)
+
+    def test_normal_eof(self):
+        self.job()
+        data = bytes(self.call("_ZN17SDCardGCodeSource8readByteEv", "sdSource") for _ in range(5))
+        self.assertEqual(data, b"M105\n")
+        self.assertFalse(self.call("_ZN17SDCardGCodeSource13dataAvailableEv", "sdSource"))
+        self.assertEqual(self.read(MENU_MODE, fmt="H"), MOUNTED)
+        self.assertFalse(self.read("_ZN7Printer10failedModeE", fmt="B"))
+
+    def test_pause_then_resume(self):
+        self.job()
+        self.call("_ZN6SDCard10pausePrintEb", "sd", 0)
+        self.assertEqual(self.read(MENU_MODE, fmt="H"), 23)
+        self.call("_ZN6SDCard13continuePrintEv", "sd")
+        self.assertEqual(self.read(MENU_MODE, fmt="H"), 19)
+
+    def test_resume_before_park(self):
+        self.job()
+        self.call("_ZN6SDCard10pausePrintEb", "sd", 1)
+        self.call("_ZN6SDCard13continuePrintEv", "sd")
+        self.assertEqual(self.read(MENU_MODE, fmt="H"), 23)
+
+    def test_reselection_must_succeed(self):
+        self.job()
+        self.call("_ZN6SDCard9stopPrintEb", "sd", 0)
+        self.call("_ZN6SDCard10startPrintEv", "sd")
+        self.assertFalse(self.read(MENU_MODE, fmt="H") & 2)
+
+    def test_sd_clock_slows_for_card_identification(self):
+        # Count CPU instructions between PA19 edges. This detects a missing
+        # delay or rate switch without pretending Unicorn models wall time.
+        steps = 0
+        edges = []
+
+        def count(cpu, address, size, data):
+            nonlocal steps
+            steps += 1
+
+        def clock(cpu, access, address, size, value, data):
+            if value & (1 << 19):
+                edges.append(steps)
+
+        self.cpu.hook_add(UC_HOOK_CODE, count)
+        self.cpu.hook_add(UC_HOOK_MEM_WRITE, clock, begin=SET, end=CLEAR)
+        self.mount()
+        gaps = [b - a for a, b in zip(edges, edges[1:])]
+        # First 74 clock cycles precede CMD0. Last cycles read the boot sector.
+        slow = min(gaps[2:140])
+        fast = min(gaps[-140:])
+        self.assertGreaterEqual(slow, 100, (slow, fast))
+        self.assertGreaterEqual(fast, 11, (slow, fast))
+        self.assertLess(fast, slow)
+
+
+class Card:
+    """Reply to SdFat initialization and reads of a FAT16 volume."""
+
+    def __init__(self):
+        self.reads = []
+        self.selected = False
+        self.cmd = bytearray()
+        self.reply = deque()
+        self.mosi = self.incoming = self.bits = 0
+        self.outgoing = 255
+        # One reserved sector, two 64-sector FATs, 512 directory entries.
+        self.boot = bytearray(512)
+        struct.pack_into("<HBHBHHBH", self.boot, 11, 512, 1, 1, 2, 512, 16384, 248, 64)
+        self.boot[510:] = b"\x55\xaa"
+        mbr = bytearray(512)
+        mbr[450] = 6  # FAT16 partition at sector 1
+        struct.pack_into("<II", mbr, 454, 1, 16384)
+        mbr[510:] = b"\x55\xaa"
+        self.sectors = {0: mbr, 1: self.boot}
+
+    def select(self, pin, high, unused):
+        if pin == 55:
+            self.selected = not high
+            self.cmd.clear()
+            self.reply.clear()
+
+    def write(self, cpu, access, address, size, value, data):
+        # PIOA set / clear, sampled on rising PA19. PA20 MOSI, PA21 MISO.
+        high = address == SET
+        if value & (1 << 20):
+            self.mosi = high
+        if not (high and value & (1 << 19) and self.selected):
+            return
+        if self.bits == 0:
+            self.outgoing = self.reply.popleft() if self.reply else 255
+        bit = (self.outgoing >> (7 - self.bits)) & 1
+        cpu.mem_write(INPUT, struct.pack("<I", bit << 21))
+        self.incoming = (self.incoming << 1) | self.mosi
+        self.bits += 1
+        if self.bits == 8:
+            self.accept(self.incoming)
+            self.bits = self.incoming = 0
+
+    def accept(self, byte):
+        if not self.cmd and byte & 0xC0 != 0x40:
+            return
+        self.cmd.append(byte)
+        if len(self.cmd) == 6:
+            cmd = self.cmd[0] & 0x3F
+            sector = int.from_bytes(self.cmd[1:5], "big")
+            self.cmd.clear()
+            self.reply.append(255)
+            if cmd in (17, 18):  # Single block or one-block cluster in a multi-block read
+                self.reads.append(sector)
+                self.reply.extend([0, 0xFE])
+                self.reply.extend(self.sectors.get(sector, bytes(512)))
+                self.reply.extend([255, 255])
+            else:
+                # SDHC identification, application command and ready responses.
+                responses = {
+                    0: [1],
+                    8: [1, 0, 0, 1, 0xAA],
+                    12: [0],
+                    55: [1],
+                    41: [0],
+                    58: [0, 0xC0, 0, 0, 0],
+                }
+                self.reply.extend(responses[cmd])
+
+
+if __name__ == "__main__":
+    IMAGE = Path(sys.argv.pop(1))
+    unittest.main()

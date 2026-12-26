@@ -490,7 +490,14 @@ void GCode::readFromSerial() {
     while (GCodeSource::activeSource->dataAvailable() && commandsReceivingWritePosition < MAX_CMD_SIZE) // consume data until no data or buffer full
     {
         GCodeSource::activeSource->timeOfLastDataPacket = time; //HAL::timeInMilliseconds();
-        commandReceiving[commandsReceivingWritePosition++] = GCodeSource::activeSource->readByte();
+        int next = GCodeSource::activeSource->readByte();
+        if (next < 0) {
+            commandsReceivingWritePosition = 0;
+            commentDetected = false;
+            Com::writeToAll = lastWTA;
+            return;
+        }
+        commandReceiving[commandsReceivingWritePosition++] = static_cast<uint8_t>(next);
         // first lets detect, if we got an old type ascii command
         if (commandsReceivingWritePosition == 1 && commentDetected == false) {
             if (GCodeSource::activeSource->waitingForResend >= 0 && GCodeSource::activeSource->wasLastCommandReceivedAsBinary) {
@@ -1506,12 +1513,9 @@ int SDCardGCodeSource::readByte() {
         Com::printFLN(Com::tSDReadError);
 
         // Second try in case of recoverable errors
-        sd.selectedFile.seekSet(sd.selectedFilePos);
-        n = sd.selectedFile.read();
-        if (n == -1) {
-            Com::printErrorFLN(PSTR("SD error did not recover!"));
-            close();
-            return 0;
+        if (!sd.selectedFile.seekSet(sd.selectedFilePos) || (n = sd.selectedFile.read()) < 0) {
+            sd.abortPrint();
+            return -1;
         }
     }
     ++sd.selectedFilePos;
@@ -1523,6 +1527,10 @@ void SDCardGCodeSource::writeByte(uint8_t byte) {
 }
 
 void SDCardGCodeSource::close() {
+    if (sd.state == SDState::SD_PRINTING && sd.selectedFilePos != sd.selectedFileSize) {
+        sd.abortPrint();
+        return;
+    }
     sd.finishPrint();
 }
 #endif
