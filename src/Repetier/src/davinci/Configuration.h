@@ -48,8 +48,8 @@
 #define SD_EXTENDED_DIR 1
 #define SD_RUN_ON_STOP ""
 #define SD_STOP_HEATER_AND_MOTORS_ON_STOP 1
-// Version 21 stored the upstream example's uncalibrated advance of 177.
-#define EEPROM_MODE 22
+// Version 22 stored the 100 ms PID sample time and dead-time/example PID defaults.
+#define EEPROM_MODE 23
 #define PREVENT_CHANGE_MAX_TEMPERATURE
 #define PREVENT_CHANGE_MAX_PWM
 #define DAVINCI_HOTEND_TIMEOUT_MS 20000

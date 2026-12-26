@@ -163,7 +163,7 @@ class DaVinci(unittest.TestCase):
             else ("HeaterExtruder1", "IOAnalogExt1", "PWMExtruder1", 200, 2673)
         )
         self.write(analog, cold, 20)
-        self.now += 100
+        self.now += 1000
         self.call(
             "_ZN11HeatManager20setTargetTemperatureEf",
             heater,
@@ -172,7 +172,7 @@ class DaVinci(unittest.TestCase):
         self.call("_ZN11HeatManager6updateEv", heater)
         self.assertEqual(self.read(pwm, 4, "B"), 255)
         if adc is not None:
-            self.now += 100
+            self.now += 1000
             self.write(analog, adc, 20)
             self.call("_ZN11HeatManager6updateEv", heater)
             self.assertEqual(self.read(pwm, 4, "B"), 0)
@@ -855,7 +855,7 @@ class DaVinci(unittest.TestCase):
             self.call("TC1_Handler")
         self.assertEqual(self.read("IOAnalogExt1", 20), 2673)
         self.assertEqual(self.read("IOAnalogBed1", 20), 3722)
-        self.now += 100
+        self.now += 1000
         for name, expected in (("HeaterExtruder1", 30), ("HeatedBed1", 20)):
             self.call("_ZN11HeatManager6updateEv", name)
             self.assertEqual(self.read(name, 12, "f"), expected)
@@ -978,7 +978,7 @@ class DaVinci(unittest.TestCase):
                 if expect_fault:
                     self.assertTrue(2000 <= elapsed[0] <= 2200, elapsed[0])
                 else:
-                    self.assertTrue(500 <= elapsed[0] <= 700, elapsed[0])
+                    self.assertTrue(1000 <= elapsed[0] <= 1200, elapsed[0])
 
     def test_autotune_store_updates_derived_gains(self):
         samples = [(i * 6000, 871 if i % 2 else 1192) for i in range(1, 13)]
@@ -987,8 +987,8 @@ class DaVinci(unittest.TestCase):
         d_gain = self.read("HeaterExtruder1", 124, "f")
         ki = self.read("HeaterExtruder1", 144, "f")
         kd = self.read("HeaterExtruder1", 148, "f")
-        self.assertAlmostEqual(ki, i_gain * 0.1, places=4)
-        self.assertAlmostEqual(kd, d_gain / 0.1, places=3)
+        self.assertAlmostEqual(ki, i_gain * 1.0, places=4)
+        self.assertAlmostEqual(kd, d_gain / 1.0, places=3)
 
     def test_no_heater_restart_while_failed(self):
         self.write("IOAnalogExt1", 2673, 20)
@@ -996,7 +996,7 @@ class DaVinci(unittest.TestCase):
         self.call(
             "_ZN11HeatManager20setTargetTemperatureEf", "HeaterExtruder1", 0x43480000
         )
-        self.now += 100
+        self.now += 1000
         self.call("_ZN11HeatManager6updateEv", "HeaterExtruder1")
         self.assertEqual(self.read("PWMExtruder1", 4), 0)
         self.assertEqual(self.read("HeaterExtruder1", 8, "f"), 0)
@@ -1006,17 +1006,17 @@ class DaVinci(unittest.TestCase):
         self.now += 20100
         self.call("_ZN11HeatManager6updateEv", "HeaterExtruder1")
         for _ in range(3):
-            self.now += 100
+            self.now += 1000
             self.call("_ZN11HeatManager6updateEv", "HeaterExtruder1")
         self.call(
             "_ZN11HeatManager20setTargetTemperatureEf", "HeaterExtruder1", 0x43480000
         )
-        self.now += 100
+        self.now += 1000
         self.call("_ZN11HeatManager6updateEv", "HeaterExtruder1")
         self.assertEqual(self.read("_ZN7Printer10failedModeE", fmt="B"), 1)
         self.assertEqual(self.read("PWMExtruder1", 4), 0)
         self.call("_Z9MCode_999P5GCode", 0x20086100)
-        self.now += 100
+        self.now += 1000
         self.call("_ZN11HeatManager6updateEv", "HeaterExtruder1")
         self.assertEqual(self.read("HeaterExtruder1", 8, "f"), 0)
         self.assertEqual(self.read("PWMExtruder1", 4), 0)
@@ -1032,7 +1032,7 @@ class DaVinci(unittest.TestCase):
             self.assertEqual(self.read("HeaterExtruder1", 8, "f"), 0)
 
     def test_no_heat_before_first_conversion(self):
-        self.now += 100
+        self.now += 1000
         self.call(
             "_ZN11HeatManager20setTargetTemperatureEf", "HeaterExtruder1", 0x43480000
         )
@@ -1040,7 +1040,7 @@ class DaVinci(unittest.TestCase):
         self.assertEqual(self.read("PWMExtruder1", 4), 0)
 
         # A demand made before a valid sample must not arm the heater.
-        self.now += 100
+        self.now += 1000
         self.write("IOAnalogExt1", 2673, 20)
         self.call("_ZN11HeatManager6updateEv", "HeaterExtruder1")
         self.assertEqual(self.read("PWMExtruder1", 4), 0)
@@ -1183,9 +1183,9 @@ class DaVinci(unittest.TestCase):
         self.assertAlmostEqual(
             self.read("_ZN7Motion17maxYankE", 8, "f"), 0.3, places=5
         )
-        self.assertEqual(self.read("HeaterExtruder1", 116, "f"), 3.0)
-        self.assertEqual(self.read("HeaterExtruder1", 120, "f"), 2.0)
-        self.assertEqual(self.read("HeaterExtruder1", 124, "f"), 40.0)
+        self.assertEqual(self.read("HeaterExtruder1", 116, "f"), 14.0)
+        self.assertAlmostEqual(self.read("HeaterExtruder1", 120, "f"), 0.6, places=5)
+        self.assertEqual(self.read("HeaterExtruder1", 124, "f"), 24.0)
         self.assertEqual(self.read("_ZN7Motion110toolOffsetE", 0, "f"), 0.0)
         self.assertEqual(self.read("_ZN7Motion18advanceKE", fmt="f"), 0.0)
         self.assertEqual(self.read("_ZN7Motion114advanceEDRatioE", fmt="f"), 0.0)
@@ -1604,6 +1604,110 @@ class DaVinci(unittest.TestCase):
         self.cpu.mem_write(msg, b"Homing failed\0")
         self.call("_ZN5GCode10fatalErrorEPKch", msg, 3)
         self.assertTrue(self.read("_ZN7Printer5flag0E", fmt="B") & 1)
+
+    def capture_lcd_bus(self):
+        state = {"piob": 0, "pioc": 0, "oer_b": 0, "oer_c": 0, "rw_high": False}
+        writes = []
+
+        def on_write(cpu, access, address, size, value, data):
+            if address == 0x400E1010:
+                state["oer_b"] |= value
+            elif address == 0x400E1030:
+                state["piob"] |= value
+            elif address == 0x400E1034:
+                was_e = bool(state["piob"] & (1 << 24))
+                state["piob"] &= ~value
+                if was_e and (value & (1 << 24)):
+                    if state["pioc"] & (1 << 18):
+                        state["rw_high"] = True
+                    rs = 1 if (state["pioc"] & (1 << 22)) else 0
+                    byte = (state["pioc"] >> 2) & 0xFF
+                    writes.append((rs, byte))
+            elif address == 0x400E1210:
+                state["oer_c"] |= value
+            elif address == 0x400E1230:
+                state["pioc"] |= value
+            elif address == 0x400E1234:
+                state["pioc"] &= ~value
+
+        self.cpu.hook_add(
+            UC_HOOK_MEM_WRITE, on_write, begin=0x400E1010, end=0x400E1238
+        )
+        return state, writes
+
+    def test_lcd_winstar_8bit_init_and_16x4_offsets(self):
+        state, writes = self.capture_lcd_bus()
+        # Winstar WH1604A needs 500 ms (5 x 100 ms ticks) before init.
+        for _ in range(4):
+            self.call("_ZN3GUI11processInitEv")
+        self.assertEqual(writes, [])
+        self.call("_ZN3GUI11processInitEv")
+        output_pins = {pin for pin, mode in self.pins if mode == 1}
+        self.assertTrue({45, 78, 8, 99, 34, 35, 36, 37, 38, 39, 40, 41} <= output_pins)
+        self.assertFalse(state["pioc"] & (1 << 18))  # RW held LOW
+        self.assertFalse(state["rw_high"])
+        self.assertTrue(state["piob"] & (1 << 23))  # Backlight ON
+        cmds = [b for rs, b in writes[:6] if rs == 0]
+        self.assertEqual(cmds, [0x38, 0x38, 0x38, 0x0C, 0x01, 0x06])
+
+        # Verify 16x4 DDRAM line offsets and 16-column row width.
+        writes.clear()
+        buf = 0x20086100
+        self.cpu.mem_write(buf, b"0123456789ABCDEFGHIJ\0")
+        for row, expected_cmd in enumerate((0x80, 0xC0, 0x90, 0xD0)):
+            writes.clear()
+            self.call("_Z8printRowhPc", row, buf)
+            self.assertEqual(writes[0], (0, expected_cmd))
+            chars = bytes(b for rs, b in writes[1:] if rs == 1)
+            self.assertEqual(chars, b"0123456789ABCDEF")
+
+    def test_lcd_16col_warning_scroll_and_start_screen(self):
+        rows = {}
+
+        def capture(row, buf, _):
+            rows[row] = bytes(self.cpu.mem_read(buf, 24)).split(b"\0")[0]
+
+        self.stub("_Z8printRowhPc", capture)
+        self.stub("_Z16printRowCenteredhPc", lambda row, buf, _: rows.__setitem__(("c", row), bytes(self.cpu.mem_read(buf, 24)).split(b"\0")[0]))
+        ptr = 0x20086100
+        # 18 chars (> 16 cols, <= 20 cols): must scroll via printRow, not center/clip.
+        self.cpu.mem_write(ptr, b"Bed sensor stalled\0")
+        for fn in (
+            "_Z13warningScreen9GUIActionPv",
+            "_Z11errorScreen9GUIActionPv",
+            "_Z10infoScreen9GUIActionPv",
+        ):
+            rows.clear()
+            self.call(fn, 1, ptr)
+            self.assertIn(1, rows, fn)
+            self.assertNotIn(("c", 1), rows, fn)
+
+        # Start screen rows 0 and 1 must fit cleanly inside 16 columns.
+        rows.clear()
+        self.write("HeaterExtruder1", 200.0, 8, "f")
+        self.write("HeaterExtruder1", 195.0, 12, "f")
+        self.write("HeatedBed1", 90.0, 8, "f")
+        self.write("HeatedBed1", 88.0, 12, "f")
+        self.write("_ZN7Motion19axesHomedE", 7)
+        self.call("_Z11startScreen9GUIActionPv", 1, 0)
+        self.assertLessEqual(len(rows[0]), 16, rows[0])
+        self.assertIn(b"Z", rows[0], rows[0])
+        self.assertLessEqual(len(rows[1]), 16, rows[1])
+        self.assertIn(b"FR", rows[1], rows[1])
+
+    def test_heater_pid_defaults_and_1s_sample_time(self):
+        # sampleTime offset in HeatManager: check via derived gains (dt = 1.0 s)
+        self.assertEqual(self.read("HeaterExtruder1", 116, "f"), 14.0)
+        self.assertAlmostEqual(self.read("HeaterExtruder1", 120, "f"), 0.6, places=5)
+        self.assertEqual(self.read("HeaterExtruder1", 124, "f"), 24.0)
+        self.assertAlmostEqual(self.read("HeaterExtruder1", 144, "f"), 0.6, places=5)
+        self.assertAlmostEqual(self.read("HeaterExtruder1", 148, "f"), 24.0, places=5)
+        self.assertEqual(self.read("HeatedBed1", 116, "f"), 40.0)
+        self.assertEqual(self.read("HeatedBed1", 120, "f"), 1.0)
+        self.assertEqual(self.read("HeatedBed1", 124, "f"), 50.0)
+        self.assertAlmostEqual(self.read("HeatedBed1", 144, "f"), 1.0, places=5)
+        self.assertAlmostEqual(self.read("HeatedBed1", 148, "f"), 50.0, places=5)
+        self.assertEqual(self.snapshot()[0], 23)
 
 
 class Card:

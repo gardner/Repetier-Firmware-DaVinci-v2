@@ -58,10 +58,12 @@ IO_OUTPUT(IOCooler, ORIG_FAN_PIN)
 IO_PWM_SOFTWARE(PWMExtruder1, IOHotend, 1)
 IO_PWM_SOFTWARE(PWMBed1, IOBed, 1)
 IO_PWM_SOFTWARE(CoolerFan, IOCooler, 0)
-HEAT_MANAGER_PID(HeatedBed1, 'B', 0, TempBed1, PWMBed1, 130, 255, 100, 10,
-                 DAVINCI_BED_TIMEOUT_MS, 196.0, 33.02, 290, 80, 255, false)
+// 1 s PID sample period avoids amplifying 12-bit ADC quantization noise on D.
+// Conservative starting PID values; run M303 on hardware to tune each heater.
+HEAT_MANAGER_PID(HeatedBed1, 'B', 0, TempBed1, PWMBed1, 130, 255, 1000, 10,
+                 DAVINCI_BED_TIMEOUT_MS, 40.0, 1.0, 50.0, 40, 255, false)
 HEAT_MANAGER_PID(HeaterExtruder1, 'E', 0, TempExt1, PWMExtruder1, 270, 255,
-                 100, 20, DAVINCI_HOTEND_TIMEOUT_MS, 3.0, 2.0, 40, 40, 230, false)
+                 1000, 20, DAVINCI_HOTEND_TIMEOUT_MS, 14.0, 0.6, 24.0, 40, 230, false)
 COOLER_MANAGER_HEATER(ExtruderCooler, HeaterExtruder1, CoolerFan, 50, 51, 255, 255)
 // Start without pressure advance. Use M900 to tune the actual extruder.
 TOOL_EXTRUDER(ToolExtruder1, 0, 0, 0, HeaterExtruder1, E1Motor,

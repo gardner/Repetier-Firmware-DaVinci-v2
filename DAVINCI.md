@@ -18,9 +18,9 @@ original 1.0 with a single extruder. It does not cover the 1.0A or other models.
 - Linear pressure advance defaults to zero. The upstream example's gain of
   177 was never calibrated on this machine. It is independent of the 177 °C
   cold extrusion limit. M900 remains available for deliberate tuning.
-- Native USB, a 20×4 parallel LCD, six active-low keys, a beeper, the hotend
-  cooler, bed and extruder heaters, and software SPI for the SD socket are
-  configured. Right acts as OK. Home returns to the top menu.
+- Native USB, a 16×4 Winstar 8-bit parallel LCD, six active-low keys, a beeper,
+  the hotend cooler, bed and extruder heaters, and software SPI for the SD socket
+  are configured. Right acts as OK. Home returns to the top menu.
 - The build copies the Arduino Due variant into its own output directory.
   Local indexes 92–99 represent PB3–PB9 and PB24. The installed core stays
   unchanged. M42 GPIO writes and M226 arbitrary pin waits are disabled on
@@ -56,8 +56,10 @@ Changing the ABI or profile requires checking those offsets again.
 The tests exercise C++ initialization and printer setup, single-write
 SAM3X watchdog configuration, individual axis pulses, coordinated X/E
 motion, emergency-stop planner resets, homing failure shutdown, Z-first
-parking and pause isolation, deferred Home-key handling, warning text,
-temperature conversion, heater faults (including stalls below target,
+parking and pause isolation, 16×4 8-bit Winstar LCD initialization,
+DDRAM line offsets and 16-column scrolling/status layout, deferred
+Home-key handling, warning text, temperature conversion, 1 s PID sample
+timing and defaults, heater faults (including stalls below target,
 staying off through fatal-stop waits, and wait timeouts), PID autotuning,
 fan commands, USB serial long comments, out-of-order discard wrapping and
 stalled TX drop-out, SD job state transitions, card-detect debouncing,
@@ -70,16 +72,18 @@ simulate failed writes and closes. The FAT16 read test uses the linked
 filesystem code.
 
 On 26 December 2026 (NZDT), two clean builds of this branch produced
-identical binaries. All 100 ARM tests passed.
+identical binaries. All 103 ARM tests passed.
 
 ## Settings and faults
 
 Use a dedicated test card. Settings are stored as a 4096-byte record at
-`/davinci2.bin`. **This build uses settings tag 22.** It rejects records
-from the earlier tag 21 experiment to avoid silently restoring the previous
-pressure advance. On rejection the firmware uses compiled defaults and
-leaves the original file in place. Keep a copy before using M500 or LCD Save,
-which can overwrite that file. Recheck calibration before reusing settings.
+`/davinci2.bin`. **This build uses settings tag 23.** It rejects records
+from earlier tags (including tag 22, which stored the 100 ms PID sample
+time and dead-time/example PID defaults, and tag 21, which stored the
+uncalibrated pressure advance). On rejection the firmware uses compiled
+defaults and leaves the original file in place. Keep a copy before using
+M500 or LCD Save, which can overwrite that file. Recheck calibration
+before reusing settings.
 
 The loader checks the layout, checksum, baud rate, and motion and heater
 parameters at startup. It verifies homing backoff, park coordinates, tool
