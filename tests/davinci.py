@@ -287,6 +287,104 @@ class DaVinci(unittest.TestCase):
         )
         self.assertFalse(any(writes), writes)
 
+    def autotune(self, *, bed=False, samples=(), duration=22000, tick_ms=100):
+        # Keep the periodic handler live, including its heater update. Only
+        # advance the clock and feed the simulated ADC at each pass.
+        self.write("IOAnalogExt1", 2673, 20)  # 30 C
+        self.write("IOAnalogBed1", 3613, 20)
+        self.stub("_ZN8Commands17printTemperaturesEv")
+        self.stub("_ZN3GUI6updateEv")
+        heater, analog, pwm = (
+            ("HeatedBed1", "IOAnalogBed1", "PWMBed1")
+            if bed
+            else ("HeaterExtruder1", "IOAnalogExt1", "PWMExtruder1")
+        )
+        start = self.now
+        trace = {}
+        readings = dict(samples)
+
+        def tick(cpu, address, size, data):
+            self.now += tick_ms
+            elapsed = self.now - start
+            trace[elapsed] = self.read(pwm, 4)
+            if elapsed in readings:
+                self.write(analog, readings[elapsed], 20)
+            self.write("executePeriodical", 1, fmt="B")
+            if elapsed >= duration:
+                self.write("_ZN7Printer16breakLongCommandE", 1, fmt="B")
+
+        handler = self.addr("_ZN8Commands25checkForPeriodicalActionsEb") & ~1
+        self.cpu.hook_add(UC_HOOK_CODE, tick, begin=handler, end=handler)
+        command = 0x20086100
+        self.write(command, 1024 | 512, fmt="H")  # M303 S... T...
+        self.write(command, 90 if bed else 150, 32)
+        self.write(command, int(bed), 100, "B")
+        self.call("_Z9MCode_303P5GCode", command)
+        self.assertEqual(self.read(pwm, 4), 0)
+        self.assertEqual(self.read(heater, 8, "f"), 0)
+        return trace
+
+    def test_autotune_stalled_hotend(self):
+        trace = self.autotune()
+        self.assertEqual(trace[19900], 255)
+        self.assertLessEqual(max(trace), 20100)
+        self.assertTrue(self.read("_ZN7Printer10failedModeE", fmt="B"))
+
+    def test_autotune_stalled_bed(self):
+        trace = self.autotune(bed=True, duration=305000, tick_ms=1000)
+        self.assertEqual(trace[299000], 255)
+        self.assertLessEqual(max(trace), 301000)
+        self.assertTrue(self.read("_ZN7Printer10failedModeE", fmt="B"))
+
+    def test_autotune_checks_each_heating_phase(self):
+        # First cross 150 C, cool below the target, then stall on reheat.
+        trace = self.autotune(samples=[(6000, 871), (12000, 1192)], duration=35000)
+        self.assertEqual(trace[6100], 0)
+        self.assertGreater(trace[12100], 0)
+        self.assertTrue(31900 <= max(trace) <= 32100, max(trace))
+        self.assertTrue(self.read("_ZN7Printer10failedModeE", fmt="B"))
+
+    def test_autotune_continues_while_warming_then_cancels(self):
+        trace = self.autotune(samples=[(15000, 2628), (30000, 2565)], duration=42000)
+        self.assertEqual(trace[42000], 255)
+        self.assertFalse(self.read("_ZN7Printer10failedModeE", fmt="B"))
+
+    def test_autotune_can_finish_normal_cycles(self):
+        # Alternate 160 C and 140 C across the 150 C setpoint.
+        samples = [(i * 6000, 871 if i % 2 else 1192) for i in range(1, 13)]
+        trace = self.autotune(samples=samples, duration=80000)
+        self.assertEqual(max(trace), 72000)
+        self.assertFalse(self.read("_ZN7Printer10failedModeE", fmt="B"))
+
+    def test_autotune_overshoot_latches_fault(self):
+        trace = self.autotune(samples=[(6000, 421)])  # 200 C vs 150 C request
+        self.assertEqual(max(trace), 6000)
+        self.assertTrue(self.read("_ZN7Printer10failedModeE", fmt="B"))
+
+    def test_autotune_sensor_loss_latches_fault(self):
+        trace = self.autotune(samples=[(6000, 2864)])
+        self.assertEqual(max(trace), 6000)
+        self.assertTrue(self.read("_ZN7Printer10failedModeE", fmt="B"))
+
+    def test_autotune_refuses_already_hot_sensor(self):
+        self.write("IOAnalogExt1", 421, 20)  # 200 C, above default 150 C
+        self.write("IOAnalogBed1", 3613, 20)
+        self.stub("_ZN3GUI6updateEv")
+        writes = []
+        output = self.addr("PWMExtruder1") + 4
+        self.cpu.hook_add(
+            UC_HOOK_MEM_WRITE,
+            lambda cpu, a, addr, size, val, data: writes.append(val),
+            begin=output,
+            end=output,
+        )
+        self.stub(
+            "_ZN8Commands25checkForPeriodicalActionsEb",
+            lambda *_: self.write("_ZN7Printer16breakLongCommandE", 1, fmt="B"),
+        )
+        self.call("_Z9MCode_303P5GCode", 0x20086100)
+        self.assertFalse(any(writes), writes)
+
     def job(self):
         root = self.card.sectors[130] = bytearray(512)
         root[:11] = b"JOB     GCO"
@@ -590,6 +688,26 @@ class DaVinci(unittest.TestCase):
         self.call("_ZN11HeatManager6updateEv", "HeaterExtruder1")
         self.assertEqual(self.read("PWMExtruder1", 4), 0)
         self.assertEqual(self.read("HeaterExtruder1", 8, "f"), 0)
+
+    def test_no_automatic_restart_after_heat_fault(self):
+        self.heat()
+        self.now += 20100
+        self.call("_ZN11HeatManager6updateEv", "HeaterExtruder1")
+        for _ in range(3):
+            self.now += 100
+            self.call("_ZN11HeatManager6updateEv", "HeaterExtruder1")
+        self.call(
+            "_ZN11HeatManager20setTargetTemperatureEf", "HeaterExtruder1", 0x43480000
+        )
+        self.now += 100
+        self.call("_ZN11HeatManager6updateEv", "HeaterExtruder1")
+        self.assertEqual(self.read("_ZN7Printer10failedModeE", fmt="B"), 1)
+        self.assertEqual(self.read("PWMExtruder1", 4), 0)
+        self.call("_Z9MCode_999P5GCode", 0x20086100)
+        self.now += 100
+        self.call("_ZN11HeatManager6updateEv", "HeaterExtruder1")
+        self.assertEqual(self.read("HeaterExtruder1", 8, "f"), 0)
+        self.assertEqual(self.read("PWMExtruder1", 4), 0)
 
     def test_invalid_target_cancels_heating(self):
         for value in (float("nan"), float("inf"), 300):

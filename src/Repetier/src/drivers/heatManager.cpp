@@ -721,6 +721,13 @@ void HeatManagerPID::autocalibrate(GCode* g) {
         Com::printErrorFLN(PSTR("Unsafe PID calibration"));
         return;
     }
+#ifdef DAVINCI_10
+    // An autotune always starts at full power. Require a real heating phase.
+    if (input->get() >= temp || !decouplePeriod || error != HeaterError::NO_ERROR) {
+        Com::printErrorFLN(PSTR("Cannot start PID heating phase"));
+        return;
+    }
+#endif
     int maxCycles = g->hasR() ? static_cast<int>(g->R) : 5;
     bool storeValues = g->hasX();
     int method = g->hasC() ? static_cast<int>(g->C) : 0;
@@ -731,7 +738,6 @@ void HeatManagerPID::autocalibrate(GCode* g) {
     if (method > 4) {
         method = 4;
     }
-    float currentTemp;
     int cycles = 0;
     bool heating = true;
 
@@ -749,6 +755,11 @@ void HeatManagerPID::autocalibrate(GCode* g) {
     maxCycles = constrain(maxCycles, 5, 20);
     Com::printInfoFLN(Com::tPIDAutotuneStart);
     targetTemperature = temp;
+#ifdef DAVINCI_10
+    // The regular update loop deliberately skips decoupling during calibration.
+    lastDecoupleTest = temp_millis;
+    lastDecoupleTemp = input->get();
+#endif
     output->set(maxPWM);
     while (!Printer::breakLongCommand) {
 #if FEATURE_WATCHDOG
@@ -757,13 +768,38 @@ void HeatManagerPID::autocalibrate(GCode* g) {
         Commands::checkForPeriodicalActions(true); // update heaters etc.
         GCode::keepAlive(FirmwareState::WaitHeater);
         setCurrentTemperature(input->get());
-        if (Printer::breakLongCommand || Printer::failedMode || sensorFault()
-            || currentTemperature > maxTemperature || decoupleMode != DecoupleMode::CALIBRATING) {
+        if (Printer::breakLongCommand || Printer::failedMode || decoupleMode != DecoupleMode::CALIBRATING) {
             setTargetTemperature(getOffTemperature());
             Com::printErrorFLN(PSTR("PID calibration interrupted"));
             return;
         }
         millis_t time = HAL::timeInMilliseconds();
+#ifdef DAVINCI_10
+        const bool invalid = sensorFault() || currentTemperature > maxTemperature || currentTemperature > temp + 40;
+        bool stalled = false;
+        if (time - lastDecoupleTest >= decouplePeriod) {
+            // Match normal heat-up protection. A cooling phase may also
+            // apply nonzero PWM after the autotuner adjusts its bias.
+            const float change = currentTemperature - lastDecoupleTemp;
+            stalled = heating ? change < 1.0f : (output->get() && change > -1.0f);
+            lastDecoupleTest = time;
+            lastDecoupleTemp = currentTemperature;
+        }
+        if (invalid || stalled) {
+            setTargetTemperature(getOffTemperature());
+            setError(invalid ? HeaterError::SENSOR_DEFECT : HeaterError::NO_HEATUP);
+            Printer::setAnyTempsensorDefect();
+            GCode::fatalError(PSTR("PID temperature fault"), FATAL_FLAG_HEATER | FATAL_FLAG_MOTORS);
+            return;
+        }
+        const bool wasHeating = heating;
+#else
+        if (sensorFault() || currentTemperature > maxTemperature) {
+            setTargetTemperature(getOffTemperature());
+            Com::printErrorFLN(PSTR("PID calibration interrupted"));
+            return;
+        }
+#endif
         maxTemp = RMath::max(maxTemp, currentTemperature);
         minTemp = RMath::min(minTemp, currentTemperature);
         targetTemperature = heating ? temp : 0.0f;
@@ -839,11 +875,18 @@ void HeatManagerPID::autocalibrate(GCode* g) {
                 minTemp = temp;
             }
         }
+#ifdef DAVINCI_10
+        if (heating != wasHeating) {
+            lastDecoupleTest = time;
+            lastDecoupleTemp = currentTemperature;
+        }
+#else
         if (currentTemperature > (temp + 40)) {
             Com::printErrorFLN(Com::tAPIDFailedHigh);
             setTargetTemperature(0);
             return;
         }
+#endif
         if (time - temp_millis > 1000) {
             temp_millis = time;
             Commands::printTemperatures();
