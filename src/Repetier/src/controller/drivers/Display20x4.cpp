@@ -753,7 +753,13 @@ static void scrollSelectedText(int* row) {
         } else {
             textScrollWaits--;
         }
-        memmove(&scrollBuf[0], &GUI::buf[textScrollPos], sizeof(scrollBuf) - 1);
+        size_t offset = textScrollPos < 0 ? 0 : static_cast<size_t>(textScrollPos);
+        if (offset > sizeof(GUI::buf) - 1) {
+            offset = sizeof(GUI::buf) - 1;
+        }
+        size_t remaining = sizeof(GUI::buf) - offset;
+        memmove(&scrollBuf[0], &GUI::buf[offset], remaining);
+        scrollBuf[remaining] = '\0';
         if (GUI::buf[0] == '>') {
             scrollBuf[0] = '>';
         }
@@ -968,7 +974,11 @@ void GUI::menuFloatP(GUIAction& action, PGM_P text, float val, int precision, Gu
             }
             bufAddStringP(text);
             bufAddFloat(val, 0, precision);
-            printRow(guiY++, buf);
+            if (guiLine == cursorRow[level]) {
+                scrollSelectedText(&guiY);
+            } else {
+                printRow(guiY++, buf);
+            }
         }
     } else if (action == GUIAction::NEXT) {
         if (!npActionFound && guiLine > cursorRow[level]) {
@@ -1001,7 +1011,11 @@ void GUI::menuLongP(GUIAction& action, PGM_P text, long val, GuiCallback cb, voi
             }
             bufAddStringP(text);
             bufAddLong(val, 0);
-            printRow(guiY++, buf);
+            if (guiLine == cursorRow[level]) {
+                scrollSelectedText(&guiY);
+            } else {
+                printRow(guiY++, buf);
+            }
         }
     } else if (action == GUIAction::NEXT) {
         if (!npActionFound && guiLine > cursorRow[level]) {
@@ -1038,7 +1052,11 @@ void GUI::menuOnOffP(GUIAction& action, PGM_P text, bool val, GuiCallback cb, vo
             } else {
                 bufAddStringP(PSTR("Off"));
             }
-            printRow(guiY++, buf);
+            if (guiLine == cursorRow[level]) {
+                scrollSelectedText(&guiY);
+            } else {
+                printRow(guiY++, buf);
+            }
         }
     } else if (action == GUIAction::NEXT) {
         if (!npActionFound && guiLine > cursorRow[level]) {
@@ -1140,7 +1158,11 @@ void GUI::menuFloat(GUIAction& action, char* text, float val, int precision, Gui
             }
             bufAddString(text);
             bufAddFloat(val, 0, precision);
-            printRow(guiY++, buf);
+            if (guiLine == cursorRow[level]) {
+                scrollSelectedText(&guiY);
+            } else {
+                printRow(guiY++, buf);
+            }
         }
     } else if (action == GUIAction::NEXT) {
         if (!npActionFound && guiLine > cursorRow[level]) {
@@ -1173,7 +1195,11 @@ void GUI::menuLong(GUIAction& action, char* text, long val, GuiCallback cb, void
             }
             bufAddString(text);
             bufAddLong(val, 0);
-            printRow(guiY++, buf);
+            if (guiLine == cursorRow[level]) {
+                scrollSelectedText(&guiY);
+            } else {
+                printRow(guiY++, buf);
+            }
         }
     } else if (action == GUIAction::NEXT) {
         if (!npActionFound && guiLine > cursorRow[level]) {
@@ -1210,7 +1236,11 @@ void GUI::menuOnOff(GUIAction& action, char* text, bool val, GuiCallback cb, voi
             } else {
                 bufAddStringP(PSTR("Off"));
             }
-            printRow(guiY++, buf);
+            if (guiLine == cursorRow[level]) {
+                scrollSelectedText(&guiY);
+            } else {
+                printRow(guiY++, buf);
+            }
         }
     } else if (action == GUIAction::NEXT) {
         if (!npActionFound && guiLine > cursorRow[level]) {
@@ -1275,6 +1305,7 @@ void GUI::menuSelectable(GUIAction& action, char* text, GuiCallback cb, void* cD
 void GUI::showValueP(PGM_P text, PGM_P unit, char* value) {
     char valueCopy[MAX_COLS + 1];
     strncpy(valueCopy, value, MAX_COLS);
+    valueCopy[MAX_COLS] = '\0';
     GUI::bufClear();
     GUI::bufAddStringP(text);
     printRow(0, GUI::buf);
@@ -1292,6 +1323,7 @@ void GUI::showValueP(PGM_P text, PGM_P unit, char* value) {
 void GUI::showValue(char* text, PGM_P unit, char* value) {
     char valueCopy[MAX_COLS + 1];
     strncpy(valueCopy, value, MAX_COLS);
+    valueCopy[MAX_COLS] = '\0';
     printRow(0, text);
     GUI::bufClear();
     printRow(2, GUI::buf);
@@ -1448,7 +1480,11 @@ void __attribute__((weak)) startScreen(GUIAction action, void* data) {
         }
 
         if (n < 2 && Printer::areAllSteppersDisabled()) {
+#ifdef DAVINCI_10
+            GUI::bufAddStringP(PSTR("M:off"));
+#else
             GUI::bufAddStringP(PSTR("Motors off"));
+#endif
             GUI::bufAddChar(' ');
             n++;
         }
