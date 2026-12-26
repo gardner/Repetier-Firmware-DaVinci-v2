@@ -1,3 +1,6 @@
+#ifdef DAVINCI_10
+#include "davinci/Configuration.h"
+#else
 /*
     This file is part of Repetier-Firmware.
 
@@ -641,3 +644,4 @@ CONFIG_VARIABLE_EQ(EndstopDriver, *ZProbe, ZPROBE_ADDRESS)
 //#define CUSTOM_EVENTS
 
 #endif
+#endif // DAVINCI_10

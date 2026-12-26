@@ -30,7 +30,7 @@
 #include "DigitalPin.h"
 //------------------------------------------------------------------------------
 /** Nop for timing. */
-#define nop asm volatile ("nop\n\t")
+#define SDFAT_SOFT_SPI_NOP asm volatile ("nop\n\t")
 //------------------------------------------------------------------------------
 /** Pin Mode for MISO is input.*/
 #define MISO_MODE INPUT
@@ -117,8 +117,8 @@ class SoftSPI {
     if (MODE_CPHA(Mode)) {
       fastDigitalWrite(SckPin, !MODE_CPOL(Mode));
     }
-    nop;
-    nop;
+    SDFAT_SOFT_SPI_NOP;
+    SDFAT_SOFT_SPI_NOP;
     fastDigitalWrite(SckPin,
       MODE_CPHA(Mode) ? MODE_CPOL(Mode) : !MODE_CPOL(Mode));
     if (fastDigitalRead(MisoPin)) *data |= 1 << bit;
@@ -135,8 +135,8 @@ class SoftSPI {
     fastDigitalWrite(MosiPin, data & (1 << bit));
     fastDigitalWrite(SckPin,
       MODE_CPHA(Mode) ? MODE_CPOL(Mode) : !MODE_CPOL(Mode));
-    nop;
-    nop;
+    SDFAT_SOFT_SPI_NOP;
+    SDFAT_SOFT_SPI_NOP;
     if (!MODE_CPHA(Mode)) {
       fastDigitalWrite(SckPin, MODE_CPOL(Mode));
     }
@@ -157,5 +157,6 @@ class SoftSPI {
   }
   //----------------------------------------------------------------------------
 };
+#undef SDFAT_SOFT_SPI_NOP
 #endif  // SoftSPI_h
 /** @} */

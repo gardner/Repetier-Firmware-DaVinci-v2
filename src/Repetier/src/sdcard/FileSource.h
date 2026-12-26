@@ -426,6 +426,7 @@ public:
     char* filenameAtIndex(char* dir, int idx) override;
 };
 
+class SPIClass;
 template <class Detect, int cs>
 class FileSourceSPI : public FileSourceSdFatBase {
     int speed;

@@ -272,6 +272,24 @@
 // Additional Pins for Alligator board
 //#if (MOTHERBOARD == 500) || (MOTHERBOARD == 501)
 //92
+#ifdef DAVINCI_10
+#define DIO92_PORT PIOB
+#define DIO92_PIN PIO_PB3
+#define DIO93_PORT PIOB
+#define DIO93_PIN PIO_PB4
+#define DIO94_PORT PIOB
+#define DIO94_PIN PIO_PB5
+#define DIO95_PORT PIOB
+#define DIO95_PIN PIO_PB6
+#define DIO96_PORT PIOB
+#define DIO96_PIN PIO_PB7
+#define DIO97_PORT PIOB
+#define DIO97_PIN PIO_PB8
+#define DIO98_PORT PIOB
+#define DIO98_PIN PIO_PB9
+#define DIO99_PORT PIOB
+#define DIO99_PIN PIO_PB24
+#else
 #define DIO92_PORT PIOA
 #define DIO92_PIN PIO_PA5
 //93
@@ -296,6 +314,7 @@
 #define DIO99_PORT PIOC
 #define DIO99_PIN PIO_PC10
 //100
+#endif
 #define DIO100_PORT PIOC
 #define DIO100_PIN PIO_PC11
 //#endif

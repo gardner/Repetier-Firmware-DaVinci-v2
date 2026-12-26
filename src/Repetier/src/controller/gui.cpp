@@ -343,6 +343,39 @@ void GUI::okKey() {
 
 /** Check for button and store result in nextAction. */
 void GUI::handleKeypress() {
+#ifdef DAVINCI_10
+    // Six momentary keys, active low. One action per press, even across pages.
+    static bool held = false;
+    static millis_t lastPress = 0;
+    bool click = ControllerClick::get() || ControllerRight::get();
+    bool next = ControllerNext::get(), previous = ControllerPrevious::get();
+    bool back = ControllerBack::get(), home = ControllerHome::get();
+    if (!click && !next && !previous && !back && !home) {
+        held = false;
+        if (nextAction == GUIAction::CLICK_PROCESSED || nextAction == GUIAction::BACK_PROCESSED)
+            nextAction = GUIAction::NONE;
+        return;
+    }
+    millis_t now = HAL::timeInMilliseconds();
+    if (held || now - lastPress < 150 || nextAction != GUIAction::NONE)
+        return;
+    held = true;
+    lastPress = now;
+    if (home) {
+        resetMenu();
+    } else if (back) {
+        backKey();
+    } else if (click) {
+        okKey();
+    } else if (next != previous) {
+        nextActionRepeat = 1;
+        if (next)
+            nextKey();
+        else
+            previousKey();
+    }
+    contentChanged = true;
+#else
     if (!ControllerClick::get()) { // ignore while button is pushed!
         setEncoder();
     }
@@ -371,6 +404,7 @@ void GUI::handleKeypress() {
         nextAction = GUIAction::NONE;
     }
 #endif
+#endif // DAVINCI_10
 }
 
 static uint16_t encoderCurrent = 0;

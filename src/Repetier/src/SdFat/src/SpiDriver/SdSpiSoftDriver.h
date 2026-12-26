@@ -88,7 +88,7 @@ class SdSpiSoftDriver {
    *
    * \param[in] maxSck Maximum SCK frequency.
    */
-  void setSckSpeed(uint32_t maxSck) {
+  virtual void setSckSpeed(uint32_t maxSck) {
     (void)maxSck;
   }
 };
@@ -106,6 +106,35 @@ class SoftSpiDriver : public SdSpiSoftDriver {
    *
    * \return The byte.
    */
+#ifdef DAVINCI_10
+  // SAM3X uses an 84 MHz core. F_CPU in the Repetier HAL is a timer rate.
+  // Keep MOSI high while receiving and sample MISO on the rising edge.
+  void setSckSpeed(uint32_t hz) override {
+    if (!hz || hz > 4000000UL) hz = 4000000UL;
+    halfPeriod = (VARIANT_MCK / 2 + hz - 1) / hz;
+  }
+  uint8_t receive() override { return exchange(0xff); }
+  void send(uint8_t data) override { exchange(data); }
+ private:
+  uint32_t halfPeriod = VARIANT_MCK / 500000UL;
+  inline void waitHalfPeriod() {
+    // At least one core cycle per iteration. GPIO and branch overhead only
+    // lower the resulting clock. Verify the waveform on the actual board.
+    for (uint32_t i = halfPeriod; i; --i) asm volatile ("nop");
+  }
+  uint8_t exchange(uint8_t data) {
+    uint8_t result = 0;
+    for (uint8_t mask = 0x80; mask; mask >>= 1) {
+      fastDigitalWrite(MosiPin, data & mask);
+      waitHalfPeriod();
+      fastDigitalWrite(SckPin, true);
+      if (fastDigitalRead(MisoPin)) result |= mask;
+      waitHalfPeriod();
+      fastDigitalWrite(SckPin, false);
+    }
+    return result;
+  }
+#else
   uint8_t receive() {return m_spi.receive();}
   /** Send a byte.
    *
@@ -113,6 +142,7 @@ class SoftSpiDriver : public SdSpiSoftDriver {
    */
   void send(uint8_t data) {m_spi.send(data);}
  private:
+#endif
   SoftSPI<MisoPin, MosiPin, SckPin, 0> m_spi;
 };
 

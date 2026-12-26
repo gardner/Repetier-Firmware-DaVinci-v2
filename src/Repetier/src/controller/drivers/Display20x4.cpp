@@ -292,6 +292,12 @@ void initializeLCD() {
         return;
     }
 
+#ifdef DAVINCI_10
+    SET_OUTPUT(45); // R/W is wired. Keep the LCD in write mode.
+    WRITE(45, LOW);
+    SET_OUTPUT(78);
+    WRITE(78, HIGH);
+#endif
     SET_OUTPUT(UI_DISPLAY_D4_PIN);
     SET_OUTPUT(UI_DISPLAY_D5_PIN);
     SET_OUTPUT(UI_DISPLAY_D6_PIN);
@@ -1465,7 +1471,7 @@ void __attribute__((weak)) warningScreen(GUIAction action, void* data) {
             int row = 1;
             GUI::bufClear();
             GUI::bufAddStringP(text);
-            scrollSelectedText(row);
+            scrollSelectedText(&row);
         }
         GUI::bufClear();
         printRow(2, GUI::buf);
@@ -1488,7 +1494,7 @@ void __attribute__((weak)) errorScreen(GUIAction action, void* data) {
             int row = 1;
             GUI::bufClear();
             GUI::bufAddStringP(text);
-            scrollSelectedText(row);
+            scrollSelectedText(&row);
         }
         GUI::bufClear();
         printRow(2, GUI::buf);
@@ -1513,7 +1519,7 @@ void __attribute__((weak)) infoScreen(GUIAction action, void* data) {
             int row = 1;
             GUI::bufClear();
             GUI::bufAddStringP(text);
-            scrollSelectedText(row);
+            scrollSelectedText(&row);
         }
         GUI::bufClear();
         printRow(2, GUI::buf);
@@ -1537,7 +1543,7 @@ void __attribute__((weak)) warningScreenP(GUIAction action, void* data) {
             printRowCentered(1, GUI::buf);
         } else {
             int row = 1;
-            scrollSelectedText(row);
+            scrollSelectedText(&row);
         }
         GUI::bufClear();
         printRow(2, GUI::buf);
@@ -1559,7 +1565,7 @@ void __attribute__((weak)) errorScreenP(GUIAction action, void* data) {
             printRowCentered(1, GUI::buf);
         } else {
             int row = 1;
-            scrollSelectedText(row);
+            scrollSelectedText(&row);
         }
         GUI::bufClear();
         printRow(2, GUI::buf);
@@ -1583,7 +1589,7 @@ void __attribute__((weak)) infoScreenP(GUIAction action, void* data) {
             printRowCentered(1, GUI::buf);
         } else {
             int row = 1;
-            scrollSelectedText(row);
+            scrollSelectedText(&row);
         }
         GUI::bufClear();
         printRow(2, GUI::buf);

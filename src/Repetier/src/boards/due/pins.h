@@ -150,7 +150,11 @@
 
 #if MOTHERBOARD == MOTHERBOARD_USER_DEFINED_DUE
 #define KNOWN_BOARD
-#include "../extra/userpins.h"
+#ifdef DAVINCI_10
+#include "davinci/pins.h"
+#else
+#include "../../extra/userpins.h"
+#endif
 #endif
 
 #ifndef SDSSORIG

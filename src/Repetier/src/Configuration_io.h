@@ -1,3 +1,6 @@
+#ifdef DAVINCI_10
+#include "davinci/Configuration_io.h"
+#else
 /*
 
 This file defines io solutions used. This is the lowest level and is the base
@@ -381,3 +384,4 @@ LIGHT_SOURCE_NEOPIXEL(uiBacklightDriver, UI_NEOPIXEL_PIN, NEO_GRBW, 1, uiBacklig
 IO_OUTPUT(IOBeeperMain, BEEPER_PIN)
 BEEPER_SOURCE_IO(MainBeeper, IOBeeperMain)
 #endif
+#endif // DAVINCI_10
